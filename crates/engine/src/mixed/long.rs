@@ -206,13 +206,15 @@ impl Scaled {
     }
 
     // Linearity lets us process entries that would underflow in a separate pass.
-    fn pass(inputs: &mut [Self], w: &mut [f64]) -> Option<i32> {
+    fn pass(inputs: &mut [Self], w: &mut [f64], resolution: f64) -> Option<i32> {
         let e = inputs.iter().filter(|x| x.0 != 0.0).map(|x| x.1).max()?;
         let half = f64::MAX_EXP / 2;
-        let shift = e - e.clamp(-half, half);
+        // Even a subnormal mantissa at the largest exponent must clear this pass.
+        let lower = exponent(resolution) + f64::MANTISSA_DIGITS as i32;
+        let shift = e - e.clamp(lower.max(-half), half);
         for (x, y) in inputs.iter_mut().zip(w) {
             *y = x.value(-shift);
-            if y.abs() < f64::MIN_POSITIVE {
+            if y.abs() < resolution {
                 *y = 0.0;
             } else {
                 x.0 = 0.0;
@@ -590,7 +592,7 @@ impl Long {
             .collect();
         let mut out = vec![0.0; v.len()];
         let mut w = vec![0.0; v.len()];
-        while let Some(shift) = Scaled::pass(&mut inputs, &mut w) {
+        while let Some(shift) = Scaled::pass(&mut inputs, &mut w, f64::MIN_POSITIVE) {
             for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(apply(&w)) {
                 out[a] += weight(r, x.0).value(shift + x.1);
             }

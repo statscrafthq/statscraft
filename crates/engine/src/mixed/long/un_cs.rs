@@ -34,6 +34,18 @@ fn index(i: usize, j: usize) -> usize {
     a * (a + 1) / 2 + i.min(j)
 }
 
+// Keep the fused cancellation at the positivity boundary. If the result loses
+// exponent range, fuse in product units before the variance and weights apply.
+fn coupled(rho: f64, other: f64, here: f64) -> Scaled {
+    let x = rho.mul_add(other, here);
+    if x.abs() >= f64::MIN_POSITIVE || other == 0.0 || rho == 0.0 {
+        return Scaled::new(x);
+    }
+    let Scaled(r, e) = Scaled::new(rho);
+    let Scaled(w, f) = Scaled::new(other);
+    Scaled(r.mul_add(w, scale(here, -e - f)), e + f)
+}
+
 type Square = Vec<Vec<Dual>>;
 
 // Symmetric sweep on a single observed pivot, differentiating log |P| and P^-1 together.
@@ -178,13 +190,22 @@ impl Factor {
             .collect();
         let mut result = vec![Scaled::new(0.0); w.len()];
         let mut rhs = vec![0.0; w.len()];
-        while let Some(shift) = Scaled::pass(&mut inputs, &mut rhs) {
+        // A sparse entry contributes rho times its pattern mean. Process smaller
+        // entries separately when that product would underflow before restoring D.
+        let rho = self.th[self.th.len() - 1].abs();
+        let resolution = if rho == 0.0 {
+            f64::MIN_POSITIVE
+        } else {
+            f64::MIN_POSITIVE * w.len() as f64 / rho
+        };
+        while let Some(shift) = Scaled::pass(&mut inputs, &mut rhs, resolution) {
             for ((x, &unit), y) in result
                 .iter_mut()
                 .zip(&self.row_units)
                 .zip(self.solve_normalized(&rhs))
             {
-                *x = x.plus(Scaled(y, shift - unit));
+                let Scaled(v, e) = Scaled::new(y);
+                *x = x.plus(Scaled(v, e + shift - unit));
             }
         }
         result
@@ -287,13 +308,30 @@ impl Factor {
                 columns[k].push(x);
             }
         }
+        let coefficient = |i, j| match parameter {
+            Some(k) => (index(i, j) == k).then_some(1.0),
+            None => Some(th[index(i, j)]),
+        };
+        let factor = Scaled::new(if off_only { 1.0 } else { th[rate] });
         let totals: Vec<_> = columns
             .iter()
             .map(|v| {
                 let sum = scaled_sum(v.iter().copied());
-                (sum, scaled_sum(v.iter().copied().chain([-sum])))
+                let low = scaled_sum(v.iter().copied().chain([-sum]));
+                (sum, factor.times(low))
             })
             .collect();
+        // The low part contributes the same correction at every wave of a level.
+        let mut correction = vec![Scaled::new(0.0); self.width];
+        for (i, y) in correction.iter_mut().enumerate() {
+            if !columns[i].is_empty() {
+                for (j, &(_, low)) in totals.iter().enumerate() {
+                    if let Some(u) = coefficient(i, j) {
+                        *y = y.plus(low.times(u));
+                    }
+                }
+            }
+        }
         let mut out = Vec::with_capacity(w.len());
         let mut wave = vec![0.0; self.width];
         for p in &self.patterns {
@@ -303,21 +341,19 @@ impl Factor {
                 }
                 for &i in &p.levels {
                     let mut y = Scaled::new(0.0);
-                    for (j, &(sum, low)) in totals.iter().enumerate() {
-                        let k = index(i, j);
-                        if parameter.is_some_and(|p| p != k) {
+                    for (j, &(sum, _)) in totals.iter().enumerate() {
+                        let Some(u) = coefficient(i, j) else {
                             continue;
-                        }
-                        let u = if parameter.is_some() { 1.0 } else { th[k] };
+                        };
                         let other = sum - wave[j];
                         let x = if off_only {
-                            other + low
+                            Scaled::new(other)
                         } else {
-                            th[rate].mul_add(other, wave[j]) + th[rate] * low
+                            coupled(th[rate], other, wave[j])
                         };
-                        y = y.plus(Scaled::new(u).times(x));
+                        y = y.plus(x.times(u));
                     }
-                    out.push(y);
+                    out.push(y.plus(correction[i]));
                 }
                 for &i in &p.levels {
                     wave[i] = 0.0;
@@ -502,6 +538,103 @@ mod tests {
 
     fn relative(x: f64, y: f64) {
         assert!(y != 0.0 && (x / y - 1.0).abs() < 2e-11, "{x:e} vs {y:e}");
+    }
+
+    fn series(th: &[f64], weights: Vec<f64>, levels: Vec<usize>) -> Long {
+        let m = 2048;
+        let mut data = model(m);
+        let width = if th.len() == 2 { 1 } else { 2 };
+        data.blocks[0] = Block::new(CovType::UnCs, width * m, vec![], 0, m);
+        data.residual_group.fill(0);
+        data.repeated = Some((vec![0; levels.len()], levels));
+        data.g = weights;
+        Long::new(&data, th, &(0..data.g.len()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn weak_products_survive_variance_and_weight_scaling() {
+        let m = 2048;
+        for sign in [1.0, -1.0] {
+            for (rho, impulse) in [(1e-250, 1e-100), (1e-200, 1e-200), (1e-200, 1e-115)] {
+                let u = 1e300;
+                let b = series(&[u, sign * rho], vec![1.0; m], (0..m).collect());
+                let mut v = vec![0.0; m];
+                v[0] = impulse;
+                let y = b.times(What::Value, &v);
+                relative(y[0], u * impulse);
+                for &x in &y[1..] {
+                    relative(x, sign * (u * rho) * impulse);
+                }
+                relative(b.times(What::D1(1), &v)[1], u * impulse);
+            }
+        }
+    }
+
+    #[test]
+    fn weak_products_keep_the_remainder_of_the_wave_sum() {
+        let m = 2048;
+        for rho in [scale(1.0, -600), -scale(1.0, -600)] {
+            let b = series(&[scale(1.0, 1000), rho], vec![1.0; m], (0..m).collect());
+            let mut v = vec![0.0; m];
+            v[..3].copy_from_slice(&[-rho, 1.0, scale(1.0, -500)]);
+            relative(b.times(What::Value, &v)[0], scale(rho, 500));
+        }
+    }
+
+    #[test]
+    fn weak_derivatives_on_disjoint_weighted_levels() {
+        let m = 2048;
+        let mut weights = vec![1.0; m];
+        weights[0] = 4.0;
+        weights[1] = 1e-280;
+        for sign in [1.0, -1.0] {
+            let levels = (0..m).map(|i| i + m * (i % 2)).collect();
+            let th = [2.0, -0.25, 1.0, sign * 1e-200];
+            let b = series(&th, weights.clone(), levels);
+            let mut v = vec![0.0; m];
+            v[0] = 2e-200;
+            relative(b.times(What::Value, &v)[1], -0.25 * sign * 1e-260);
+            relative(b.times(What::D1(1), &v)[1], sign * 1e-260);
+            relative(b.times(What::D1(3), &v)[1], -0.25 * 1e-60);
+            relative(b.times(What::D2(3, 1), &v)[1], 1e-60);
+        }
+    }
+
+    #[test]
+    fn weak_inverse_tail_survives_variance_scaling() {
+        let m = 2048;
+        for u in [1e-300, 1e-200] {
+            for rho in [1e-300, -1e-300] {
+                let b = series(&[u, rho], vec![1.0; m], (0..m).collect());
+                let mut v = vec![0.0; m];
+                v[0] = 1e-200;
+                let y = b.solve(&v);
+                relative(y[0], v[0] / u);
+                for &x in &y[1..] {
+                    relative(x, -(rho / u) * v[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn weak_inverse_separates_weighted_inputs_at_different_scales() {
+        let m = 2048;
+        let mut weights = vec![1.0; m + 1];
+        weights[0] = 4.0;
+        weights[1] = 0.25;
+        let mut v = vec![0.0; m + 1];
+        v[0] = 1e-200;
+        v[m] = 1.0;
+        for sign in [1.0, -1.0] {
+            let th = [1e-300, 0.0, 1.0, sign * 1e-300];
+            let b = series(&th, weights.clone(), (0..=m).collect());
+            let y = b.solve(&v);
+            relative(y[0], 4e100);
+            relative(y[1], -sign * 1e-200);
+            relative(y[m - 1], -sign * 2e-200);
+            relative(y[m], 1.0);
+        }
     }
 
     #[test]
