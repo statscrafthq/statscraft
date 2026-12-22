@@ -918,7 +918,8 @@ struct Model {
     /// The group of every case, and for each RANDOM the cases of each subject.
     group_of: Vec<usize>,
     members: Vec<Vec<Vec<usize>>>,
-    np: usize,
+    /// Original units per working unit for each covariance parameter.
+    parameter_units: Vec<f64>,
     /// GENLINMIXED with a discrete distribution: R = W^-1 with no parameter.
     unit_residual: bool,
     /// GENLINMIXED with a multinomial target: R = W^-1 is a block per case instead.
@@ -1359,7 +1360,7 @@ impl Model {
 
     /// The parameters that are variances (not standard deviations) and so stay at or above 0.
     fn non_negative(&self) -> Vec<bool> {
-        let mut out = vec![false; self.np];
+        let mut out = vec![false; self.parameter_units.len()];
         for b in &self.blocks {
             // only a block of variances alone: a variance of 0 beside covariances that are not
             // would leave the matrix without a positive definite value
@@ -1378,6 +1379,22 @@ impl Model {
             .iter()
             .position(|b| (b.start..b.start + b.count).contains(&s))
             .expect("a parameter of a block")
+    }
+
+    fn parameter_change(&self, old: &[f64], new: &[f64], relative: bool) -> f64 {
+        old.iter()
+            .zip(new)
+            .zip(&self.parameter_units)
+            .map(|((&a, &b), &unit)| {
+                let d = (b - a).abs();
+                if relative {
+                    d / if a == 0.0 { 1.0 } else { a.abs() }
+                } else {
+                    // The endpoints can exceed the numeric range even when their difference fits.
+                    d * unit
+                }
+            })
+            .fold(0.0, f64::max)
     }
 
     /// -2 log likelihood at θ, with its derivatives as deep as asked; None where V is not
@@ -1444,7 +1461,7 @@ impl Model {
         } else {
             logdet + rvr + log_a + (n - p as f64) * two_pi
         };
-        let k = self.np;
+        let k = self.parameter_units.len();
         let mut out = Eval {
             f,
             beta,
@@ -3009,18 +3026,7 @@ fn fit_model(
             break;
         };
         let pc = command.pconverge;
-        let change = th
-            .iter()
-            .zip(&next)
-            .map(|(a, b)| {
-                let d = (b - a).abs();
-                if pc.relative {
-                    d / if *a == 0.0 { 1.0 } else { a.abs() }
-                } else {
-                    d
-                }
-            })
-            .fold(0.0_f64, f64::max);
+        let change = model.parameter_change(&th, &next, pc.relative);
         let lc = command.lconverge;
         let mut l_change = ((f_next - e.f) / 2.0).abs();
         if lc.relative {
@@ -3268,18 +3274,7 @@ fn boundary_fit(
             break;
         };
         let pc = command.pconverge;
-        let change = t
-            .iter()
-            .zip(&tc)
-            .map(|(a, b)| {
-                let d = (b - a).abs();
-                if pc.relative {
-                    d / if *a == 0.0 { 1.0 } else { a.abs() }
-                } else {
-                    d
-                }
-            })
-            .fold(0.0_f64, f64::max);
+        let change = model.parameter_change(&t, &tc, pc.relative);
         let lc = command.lconverge;
         let l_now = -e.f / 2.0;
         let mut l_change = ((f_next - e.f) / 2.0).abs();
@@ -4026,6 +4021,12 @@ impl Engine {
             }
         }
         let np = start;
+        let mut parameter_units = vec![1.0; np];
+        for b in &blocks[..residuals] {
+            if b.range_unit != 1.0 {
+                parameter_units[b.start + 1] = b.range_unit;
+            }
+        }
         // independent sets of cases
         let mut parent: Vec<usize> = (0..n).collect();
         let mut link = |key: (usize, usize, usize), i: usize, map: &mut HashMap<_, usize>| {
@@ -4117,7 +4118,7 @@ impl Engine {
             group_of,
             members,
             groups,
-            np,
+            parameter_units,
             case_blocks: None,
             cases: total,
         };
@@ -4541,12 +4542,7 @@ impl Engine {
                 l
             }
         };
-        let mut units = vec![1.0; np];
-        for b in &model.blocks[..model.residuals] {
-            if b.range_unit != 1.0 {
-                units[b.start + 1] = b.range_unit;
-            }
-        }
+        let units = &model.parameter_units;
         let mut range_loss = false;
         let mut reported = |result: f64, unit: f64| {
             if unit != 1.0 && (result == 0.0 || result.is_infinite()) {
@@ -4595,7 +4591,7 @@ impl Engine {
                         Cell::Number(h.halvings as f64),
                         Cell::Number(h.f),
                     ];
-                    row.extend(h.th.iter().zip(&units).map(|(&v, &u)| reported(v * u, u)));
+                    row.extend(h.th.iter().zip(units).map(|(&v, &u)| reported(v * u, u)));
                     row.extend(h.beta.iter().enumerate().map(|(i, &v)| {
                         Cell::Number(if map.is_some() {
                             dot(&parameter(i), &h.beta)

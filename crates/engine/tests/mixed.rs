@@ -1765,10 +1765,11 @@ fn spatial_range_units() {
     ] {
         let name = format!("Repeated Measures / {shape} range");
         // At 1E+/-110 the squared distances still fit, but the cubed ranges do not.
-        for scale in [1.0, 1e-110, 1e110, 1e-170, 1e170] {
+        for scale in [1.0, 1e-40, 1e40, 1e-110, 1e110, 1e-170, 1e170] {
             for (coords, unit) in [("pos", scale), ("pos b", 1.25 * scale)] {
                 let (engine, t) = run(&format!(
-                    "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS({coords}) /PRINT SOLUTION TESTCOV R HISTORY COVB.",
+                    "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS({coords}) \
+                     /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT SOLUTION TESTCOV R HISTORY COVB.",
                     spatial_waves(scale)
                 ));
                 let case = format!("{shape} {coords} {scale:e}");
@@ -1830,6 +1831,69 @@ fn spatial_range_units() {
     }
 }
 
+/// The first scoring step changes the variance by about 0.0083 and the range by
+/// 0.773 times the coordinate multiplier. Its relative range change is about 0.66.
+#[test]
+fn spatial_range_absolute_convergence_uses_coordinate_units() {
+    for (scale, criterion, converged) in [
+        (1e170, "2,ABSOLUTE", false),
+        (1e-170, "0.1,ABSOLUTE", true),
+        (1.0, "0.1", false),
+        (1e-170, "0.1,RELATIVE", false),
+        (1e170, "0.7,RELATIVE", true),
+        (1e-170, "0", false),
+    ] {
+        let (engine, _) = run(&format!(
+            "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+             /CRITERIA=MXITER(1) PCONVERGE({criterion}).",
+            spatial_waves(scale)
+        ));
+        let limit = engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("reached MXITER"));
+        assert_eq!(
+            !limit,
+            converged,
+            "{scale:e} {criterion}: {:?}",
+            engine.warnings()
+        );
+    }
+}
+
+#[test]
+fn spatial_range_convergence_in_the_unstructured_factor_step() {
+    let (engine, t) = run(&format!(
+        "{}COMPUTE pos = t * 1E170.\n\
+         MIXED level BY arm WITH dose /FIXED=arm dose \
+         /RANDOM=INTERCEPT dose | SUBJECT(person) COVTYPE(UN) \
+         /REPEATED=visit | SUBJECT(person) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+         /CRITERIA=MXITER(1) PCONVERGE(1E100,ABSOLUTE) /PRINT=HISTORY.",
+        spatial()
+    ));
+    let history = &t
+        .iter()
+        .find(|t| t.title == "Iteration History")
+        .unwrap()
+        .rows;
+    // The initial row, the scoring step and one more step in the Cholesky factor.
+    assert_eq!(history.len(), 3, "{history:?}");
+    for pair in history.windows(2) {
+        let (Cell::Number(a), Cell::Number(b)) = (&pair[0][5], &pair[1][5]) else {
+            panic!("missing range")
+        };
+        assert!((b - a).abs() > 1e100);
+    }
+    assert!(
+        engine
+            .warnings()
+            .iter()
+            .any(|w| w.contains("reached MXITER")),
+        "{:?}",
+        engine.warnings()
+    );
+}
+
 /// The pair sums and differences are independent, with REML variance ratio
 /// (20 * 1.5^2 / 19) : 1. Thus rho = 13/32, with log ratio variance 2/19 + 2/20.
 #[test]
@@ -1846,7 +1910,8 @@ fn spatial_range_reports_only_representable_results() {
         }
         data + "END DATA.\n"
     };
-    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) /PRINT=TESTCOV HISTORY.";
+    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+               /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV HISTORY.";
     let tiny = f64::from_bits(1);
     for (a, b) in [(-1e308, 1e308), (0.0, tiny)] {
         let (engine, t) = run(&(pairs(a, b) + fit));
@@ -1882,6 +1947,23 @@ fn spatial_range_reports_only_representable_results() {
         }
     }
     assert!(crate::common::fails_on(&pairs(tiny, tiny), fit).contains("not positive definite"));
+    // Both ranges exceed the output range. The first scoring step is about 7.89E307.
+    for (tolerance, limit) in [("1E307", true), ("1E308", false)] {
+        let one = fit.replace(
+            "PCONVERGE(1E-8,RELATIVE)",
+            &format!("MXITER(1) PCONVERGE({tolerance},ABSOLUTE)"),
+        );
+        let (engine, _) = run(&(pairs(-1e308, 1e308) + &one));
+        assert_eq!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("reached MXITER")),
+            limit,
+            "{tolerance}: {:?}",
+            engine.warnings()
+        );
+    }
     // One subject with remote pairs has the same block diagonal covariance.
     let (_, t) = run(&format!(
         "{}COMPUTE wave = $CASENUM.\nCOMPUTE origin = id * 1E250.\nCOMPUTE id = 1.\n{}",
