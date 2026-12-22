@@ -33,7 +33,7 @@
 //!   H^-1 (sum f g g') H^-1 with g = D' V^- (z - pi) of a subject.
 
 use super::gee::Subjects;
-use super::{Ordinal, dot, largest_change, link_d1, link_inverse, mat_vec};
+use super::{FitBasis, Ordinal, dot, link_d1, link_inverse, mat_vec, ordinal_change};
 use crate::glm::ginverse_scaled;
 use crate::matrix::{Matrix, multiply, symmetric_eigen};
 use statscraft_syntax::{GenlinCorrelation, GenlinLink, GenlinRepeated, GenlinTolerance};
@@ -381,6 +381,7 @@ pub(super) fn fit(
     s: &Subjects,
     ctl: &Control,
     (b0, phi): (&[f64], f64),
+    basis: Option<&FitBasis>,
 ) -> Result<OrdinalGee, String> {
     let failed = || {
         "GENLIN: REPEATED: the estimating equations give a case an invalid probability".to_string()
@@ -414,7 +415,7 @@ pub(super) fn fit(
         if ctl.updatecorr > 0 && iteration % ctl.updatecorr == 0 {
             blocks = estimate(o, x, link, s, ctl, &next).ok_or_else(failed)?;
         }
-        let change = largest_change(&b, &next, ctl.pconverge.relative);
+        let change = ordinal_change(basis, &b, &next, ctl.pconverge.relative);
         b = next;
         history.push(b.clone());
         (score, h, meat, ridged) = parts(o, x, link, s, &blocks, phi, &b).ok_or_else(failed)?;

@@ -1506,6 +1506,7 @@ struct Ordinal {
 }
 
 struct OrdinalFit {
+    basis: Option<FitBasis>,
     /// The thresholds, then b.
     b: Vec<f64>,
     ll: f64,
@@ -1520,6 +1521,55 @@ struct OrdinalFit {
     /// The last score and the information the covariance comes from.
     gradient: Vec<f64>,
     information: Matrix,
+}
+
+impl Ordinal {
+    fn basis(&self, x: &[Vec<f64>], singular: f64) -> Option<FitBasis> {
+        let p = x.first()?.len();
+        if p == 0 {
+            return None;
+        }
+        let weights: Vec<_> = self.f.iter().zip(&self.omega).map(|(f, w)| f * w).collect();
+        let augmented: Matrix = x
+            .iter()
+            .map(|row| std::iter::once(1.0).chain(row.iter().copied()).collect())
+            .collect();
+        let FitBasis { mut q, r, inverse } = FitBasis::qr(&augmented, &weights, Some(singular))?;
+        for row in &mut q {
+            row.remove(0);
+        }
+        // For threshold - X b, subtract the same predictor mean times b from every threshold.
+        let k = self.j - 1;
+        let expand = |matrix: &Matrix, scale: f64| {
+            let mut out = vec![vec![0.0; k + p]; k + p];
+            for (j, row) in out[..k].iter_mut().enumerate() {
+                row[j] = 1.0;
+                for (v, m) in row[k..].iter_mut().zip(&matrix[0][1..]) {
+                    *v = -scale * m;
+                }
+            }
+            for (row, m) in out[k..].iter_mut().zip(&matrix[1..]) {
+                row[k..].copy_from_slice(&m[1..]);
+            }
+            out
+        };
+        Some(FitBasis {
+            q,
+            r: expand(&r, 1.0 / r[0][0]),
+            inverse: expand(&inverse, 1.0),
+        })
+    }
+}
+
+fn ordinal_change(basis: Option<&FitBasis>, old: &[f64], new: &[f64], relative: bool) -> f64 {
+    match basis {
+        Some(b) => largest_change(
+            &mat_vec(&b.inverse, old),
+            &mat_vec(&b.inverse, new),
+            relative,
+        ),
+        None => largest_change(old, new, relative),
+    }
 }
 
 /// The cumulative probabilities of one case.
@@ -1629,6 +1679,8 @@ fn fit_ordinal(
     crit: &GenlinCriteria,
     phi: f64,
 ) -> Option<OrdinalFit> {
+    let basis = o.basis(x, crit.singular);
+    let x = basis.as_ref().map_or(x, |b| &b.q);
     let k = o.j - 1;
     let q = x.first().map_or(0, Vec::len);
     // thresholds at the cumulative shares, less the mean offset of the cases below; b at 0
@@ -1700,7 +1752,7 @@ fn fit_ordinal(
             halving_failed = true;
             break;
         };
-        let change = largest_change(&b, &next, crit.pconverge.relative);
+        let change = ordinal_change(basis.as_ref(), &b, &next, crit.pconverge.relative);
         // the iterations work at scale 1; the criteria are on the model's own scale
         let dl = if crit.lconverge.relative {
             (l - ll).abs() / (ll.abs() + 1e-6)
@@ -1769,6 +1821,7 @@ fn fit_ordinal(
     };
     let cov = ginverse_scaled(&information, crit.singular).0;
     Some(OrdinalFit {
+        basis,
         b,
         ll,
         converged,
@@ -2741,6 +2794,8 @@ impl Engine {
             r
         };
         let mut result = result;
+        let ordinal_basis = ordinal_fit.as_ref().and_then(|f| f.basis.as_ref());
+        let ordinal_x = ordinal_basis.map_or(&x, |b| &b.q);
         // goodness of fit
         let k_estimated = family == Family::NegBin && fixed_k.is_none() && !multinomial;
         let binary = family == Family::Binomial && !events && !multinomial;
@@ -2754,7 +2809,7 @@ impl Engine {
                     cell_probabilities(&cumulative(
                         ord_link,
                         &result.b,
-                        &x[i],
+                        &ordinal_x[i],
                         c.offset[i],
                         j_categories - 1,
                     ))
@@ -2931,8 +2986,16 @@ impl Engine {
                 if gee_ordinal && r.correlation != GenlinCorrelation::Independent =>
             {
                 let ctl = gee_ordinal::Control::of(r, crit.singular);
-                let g = gee_ordinal::fit(&ordinal, &x, ord_link, s, &ctl, (&result.b, result.phi))
-                    .map_err(Error)?;
+                let g = gee_ordinal::fit(
+                    &ordinal,
+                    ordinal_x,
+                    ord_link,
+                    s,
+                    &ctl,
+                    (&result.b, result.phi),
+                    ordinal_basis,
+                )
+                .map_err(Error)?;
                 if g.halving_failed {
                     warnings.push("The generalized estimating equations stopped: no shortened step kept every probability valid; the results may not be final".into());
                 } else if !g.converged {
@@ -2962,7 +3025,7 @@ impl Engine {
         if let (Some(r), Some(s), true) =
             (repeated, &subjects, gee_ordinal && ordinal_gee.is_none())
         {
-            let expected = ordinal_eval(&ordinal, &x, ord_link, &result.b, true)
+            let expected = ordinal_eval(&ordinal, ordinal_x, ord_link, &result.b, true)
                 .ok_or_else(failed)?
                 .2;
             let bread = ginverse_scaled(&expected, crit.singular).0;
@@ -2972,7 +3035,8 @@ impl Engine {
                 for member in &s.members {
                     let mut total = vec![0.0; q];
                     for &(row, _) in member {
-                        let score = ordinal_case_score(&ordinal, &x, ord_link, &result.b, row);
+                        let score =
+                            ordinal_case_score(&ordinal, ordinal_x, ord_link, &result.b, row);
                         for (t, v) in total.iter_mut().zip(&score) {
                             *t += v;
                         }
@@ -3002,7 +3066,10 @@ impl Engine {
         }
         let phi = result.phi;
         let gee = gee_fit.is_some() || gee_ordinal;
-        let basis = glm_fit.as_ref().and_then(|f| f.basis.as_ref());
+        let basis = glm_fit
+            .as_ref()
+            .and_then(|f| f.basis.as_ref())
+            .or(ordinal_basis);
         let fit_x = basis.map_or(&x, |b| &b.q);
         // the covariance at the scale, robust if asked
         if !gee {
@@ -3017,7 +3084,7 @@ impl Engine {
             let mut meat = vec![vec![0.0; q]; q];
             for (i, row) in fit_x.iter().enumerate() {
                 let s: Vec<f64> = if multinomial {
-                    ordinal_case_score(&ordinal, &x, ord_link, &result.b, i)
+                    ordinal_case_score(&ordinal, fit_x, ord_link, &result.b, i)
                         .iter()
                         .map(|v| v / phi)
                         .collect()
@@ -3037,6 +3104,10 @@ impl Engine {
             let m1 = crate::matrix::multiply(&result.cov, &meat);
             result.cov = crate::matrix::multiply(&m1, &result.cov);
         }
+        let ordinal_beta = ordinal_basis.map(|b| {
+            let raw = mat_vec(&b.inverse, &result.b);
+            std::mem::replace(&mut result.b, raw)
+        });
         let working_cov = basis.map(|b| {
             let raw = b.covariance(&result.cov);
             std::mem::replace(&mut result.cov, raw)
@@ -3654,7 +3725,7 @@ impl Engine {
         let inference_cov = working_cov.as_ref().unwrap_or(&cov_x);
         let inference_beta = match (&glm_fit, basis) {
             (Some(f), Some(_)) => &f.beta,
-            _ => &b_x,
+            _ => ordinal_beta.as_ref().unwrap_or(&b_x),
         };
         // PRINT HISTORY: the iterations of the final fit, then its last gradient and Hessian
         if let Some(every) = print.history {
@@ -3721,7 +3792,7 @@ impl Engine {
                         .history
                         .iter()
                         .map(|b| {
-                            ordinal_eval(&ordinal, &x, ord_link, b, false)
+                            ordinal_eval(&ordinal, fit_x, ord_link, b, false)
                                 .map(|e| e.0 / fixed_phi + constant / fixed_phi)
                         })
                         .collect();
@@ -3735,7 +3806,15 @@ impl Engine {
                 }
                 _ => None,
             };
-            if let Some((history, lls, gradient, information, kind)) = run {
+            if let Some((mut history, lls, mut gradient, mut information, kind)) = run {
+                if let Some(b) = ordinal_basis {
+                    for row in &mut history {
+                        *row = mat_vec(&b.inverse, row);
+                    }
+                    let rt = crate::matrix::transpose(&b.r);
+                    gradient = mat_vec(&rt, &gradient);
+                    information = times(&times(&rt, &information), &b.r);
+                }
                 let shown: Vec<(&str, usize)> = parameters
                     .iter()
                     .filter_map(|p| p.at.map(|a| (p.name.as_str(), a)))
@@ -3888,12 +3967,12 @@ impl Engine {
                     let mut row = vec![0.0; p];
                     for (j, value) in row.iter_mut().enumerate().skip(col) {
                         let projection = match kept.binary_search(&j) {
-                            Ok(k) => basis.r[i][k],
+                            Ok(k) => basis.r[offset_b + i][offset_b + k],
                             Err(_) => (0..n_rows)
                                 .map(|r| c.f[r] * c.a(r) * basis.q[r][i] * design_x[r][j])
                                 .sum(),
                         };
-                        *value = projection / basis.r[i][i];
+                        *value = projection / basis.r[offset_b + i][offset_b + i];
                     }
                     out[col] = Some(row);
                 }
@@ -4037,7 +4116,15 @@ impl Engine {
                     } else {
                         let (chi, df) = match basis {
                             Some(b) => {
-                                let work = l.iter().map(|r| b.row(r)).collect();
+                                let work = l
+                                    .into_iter()
+                                    .map(|mut row| {
+                                        if multinomial {
+                                            row.splice(..0, std::iter::repeat_n(0.0, offset_b));
+                                        }
+                                        b.row(&row)
+                                    })
+                                    .collect();
                                 wald(&work, inference_beta, inference_cov)
                             }
                             None => wald(&l, inference_beta, inference_cov),
@@ -4701,11 +4788,21 @@ impl Engine {
         // SAVE
         let mut saved: Vec<Saved> = Vec::new();
         if !command.save.is_empty() {
+            let fitted_row: Vec<Option<usize>> = {
+                let mut v = vec![None; cases];
+                for (i, &k) in rows.iter().enumerate() {
+                    v[k] = Some(i);
+                }
+                v
+            };
             // the design row of every case with valid predictors and levels that were fitted
             let rows_of: Vec<Option<Vec<f64>>> = (0..cases)
                 .map(|kc| {
                     if !predictors_valid[kc] {
                         return None;
+                    }
+                    if let (Some(b), Some(i)) = (ordinal_basis, fitted_row[kc]) {
+                        return Some(b.q[i].clone());
                     }
                     let mut lv = Vec::new();
                     for (col, ls) in factor_keys.iter().zip(&levels) {
@@ -4721,16 +4818,17 @@ impl Engine {
                         let at = e.cells.iter().position(|c| *c == mine)?;
                         full[e.start + at] = e.covariates.iter().map(|&c| cv[c]).product();
                     }
-                    Some(restrict(&full))
+                    let row = restrict(&full);
+                    if let Some(b) = ordinal_basis {
+                        // Negate the first threshold contrast to recover the working predictors.
+                        let mut predictor = vec![0.0; offset_b];
+                        predictor[0] = -1.0;
+                        predictor.extend(row);
+                        return Some(b.row(&predictor).split_off(offset_b));
+                    }
+                    Some(row)
                 })
                 .collect();
-            let fitted_row: Vec<Option<usize>> = {
-                let mut v = vec![None; cases];
-                for (i, &k) in rows.iter().enumerate() {
-                    v[k] = Some(i);
-                }
-                v
-            };
             let trials_of: Vec<Option<f64>> = (0..cases)
                 .map(|kc| match &command.response {
                     GenlinResponse::Events { trials, .. } => {
@@ -4764,6 +4862,7 @@ impl Engine {
                 j: j_categories,
                 px,
                 ordinal: &ordinal,
+                ordinal_beta: ordinal_beta.as_ref().unwrap_or(&result.b),
                 gee,
             };
             saved = save_columns(&save_ctx, &mut warnings);
@@ -5599,6 +5698,7 @@ struct SaveContext<'a> {
     j: usize,
     px: usize,
     ordinal: &'a Ordinal,
+    ordinal_beta: &'a [f64],
     /// Generalized estimating equations: no leverage, deviance or standardized residuals.
     gee: bool,
 }
@@ -5625,17 +5725,18 @@ fn save_columns(s: &SaveContext, warnings: &mut Vec<String>) -> Vec<Saved> {
         };
     if s.multinomial {
         let k = s.j - 1;
-        let q = r.b.len();
+        let b = s.ordinal_beta;
+        let q = b.len();
         // eta_j and its standard error for case kc
         let eta = |kc: usize, j: usize| -> Option<(f64, f64)> {
             let x = s.rows_of[kc].as_ref()?;
-            let value = r.b[j] - dot(x, &r.b[k..]) + (s.offset_of)(kc);
+            let value = b[j] - dot(x, &b[k..]) + (s.offset_of)(kc);
             let mut l = vec![0.0; q];
             l[j] = 1.0;
             for (t, xv) in x.iter().enumerate() {
                 l[k + t] = -xv;
             }
-            let var = dot(&l, &mat_vec(&r.cov, &l));
+            let var = dot(&l, &mat_vec(s.cov, &l));
             Some((value, var.max(0.0).sqrt()))
         };
         for item in &s.command.save {
@@ -5701,13 +5802,8 @@ fn save_columns(s: &SaveContext, warnings: &mut Vec<String>) -> Vec<Saved> {
                     let predicted: Vec<Option<usize>> = (0..n)
                         .map(|kc| {
                             let x = s.rows_of[kc].as_ref()?;
-                            let probs = cell_probabilities(&cumulative(
-                                link,
-                                &r.b,
-                                x,
-                                (s.offset_of)(kc),
-                                k,
-                            ));
+                            let probs =
+                                cell_probabilities(&cumulative(link, b, x, (s.offset_of)(kc), k));
                             let mut best = 0;
                             for cat in 1..s.j {
                                 let better = probs[cat] > probs[best] + 1e-12

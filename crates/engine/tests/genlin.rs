@@ -964,6 +964,138 @@ fn poisson_with_the_pearson_scale() {
     assert_eq!(get(&t, title, "temp", "Type III / df2"), 32.0);
 }
 
+// The two groups have cumulative odds (3/2, 9) and (1/9, 2/3).
+// Centered covariance and Hessian from ordinal::clm with gradTol=1e-12.
+#[test]
+fn ordinal_shift_preserves_thresholds_inference_and_predictions() {
+    let slope = 13.5_f64.ln() / 4.0;
+    for repeated in ["", "/REPEATED SUBJECT=id COVB=MODEL"] {
+        for shift in [0.0, 1e6, -1e6] {
+            let mut engine = Engine::default();
+            let t = run(
+                &mut engine,
+                &format!(
+                    "DATA LIST FREE /id x y f.
+BEGIN DATA.
+1 -2 1 6  2 -2 2 3  3 -2 3 1
+4  2 1 1  5  2 2 3  6  2 3 6
+7  0 . 1
+END DATA.
+WEIGHT BY f.
+COMPUTE x = x + ({shift}).
+GENLIN y WITH x /MODEL x DISTRIBUTION=MULTINOMIAL LINK=CUMLOGIT /CRITERIA ANALYSISTYPE=ALL
+ {repeated} /PRINT HISTORY SUMMARY SOLUTION COVB
+ /SAVE XBPRED XBSTDERROR MEANPRED PREDVAL."
+                ),
+            );
+            assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+            close(get(&t, PE, "x", SE), 0.25515518153991, 1e-9, "slope SE");
+            close(get(&t, PE, "x", B), slope, 1e-10, "slope");
+            let hist = "Iteration History";
+            let keys = row_keys(find(&t, hist));
+            for (j, sign) in [(1, -1.0), (2, 1.0)] {
+                let name = format!("[y = {j}]");
+                let row = format!("Threshold {name}");
+                let cut = sign * 6_f64.ln() / 2.0;
+                let raw = cut + shift * slope;
+                close(get(&t, PE, &row, B) - raw, 0.0, 1e-8, &row);
+                close(
+                    get(&t, hist, keys.last().unwrap(), &name) - raw,
+                    0.0,
+                    1e-8,
+                    &row,
+                );
+                close(
+                    get(&t, "Covariances of Parameter Estimates", &row, "x"),
+                    sign * 0.043402777777778 + shift * 0.065104166666667,
+                    1e-8,
+                    "covariance",
+                );
+                close(
+                    get(&t, "Last Evaluation of the Hessian Matrix", &name, "x"),
+                    sign * 3.6 + shift * 2.52,
+                    1e-8,
+                    "Hessian",
+                );
+                close(
+                    values(&engine, &format!("XBPredicted_{j}"))[6].unwrap(),
+                    cut,
+                    1e-8,
+                    "held out",
+                );
+            }
+            for kind in ["I", "III"] {
+                let column = format!("Type {kind} / Wald Chi-Square");
+                close(
+                    get(&t, "Tests of Model Effects", "x", &column),
+                    slope.powi(2) / 0.065104166666667,
+                    1e-8,
+                    &column,
+                );
+            }
+            close(
+                values(&engine, "XBStandardError_1")[0].unwrap(),
+                0.637766439808516,
+                1e-8,
+                "SE",
+            );
+            close(
+                values(&engine, "CumMeanPredicted_2")[0].unwrap(),
+                0.9,
+                1e-10,
+                "probability",
+            );
+            assert_eq!(values(&engine, "PredictedValue")[5], Some(3.0));
+        }
+    }
+}
+
+#[test]
+fn ordinal_shift_checks_parameter_change_in_original_units() {
+    // At the initial shares (0.35, 0.65), slope score = 13 and information
+    // = 20 * 4 * 2 * 0.35 * 0.65^2. Only a translated threshold moves by over 10.
+    for shift in [0, 1000000] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE /x y w.
+BEGIN DATA.
+-2 1 6  -2 2 3  -2 3 1
+ 2 1 1   2 2 3   2 3 6
+END DATA.
+COMPUTE x = x + {shift}.
+GENLIN y WITH x /MODEL x SCALEWEIGHT=w DISTRIBUTION=MULTINOMIAL
+ /CRITERIA SINGULAR=1E-9 METHOD=FISHER PCONVERGE=10 MAXITERATIONS=1
+ /PRINT HISTORY."
+            ),
+        );
+        let hist = "Iteration History";
+        close(get(&t, hist, "1", "x"), 13.0 / 23.66, 1e-10, "Fisher step");
+        // The groups are mirror images. Each contributes the same slope score.
+        let odds = (2.0_f64 * 13.0 / 23.66).exp();
+        let low = 7.0 * odds / (13.0 + 7.0 * odds);
+        let high = 13.0 * odds / (7.0 + 13.0 * odds);
+        let score = 4.0 * (6.0 * (1.0 - low) + 3.0 * (1.0 - low - high) - high);
+        let gradient = "Last Evaluation of the Gradient Vector";
+        close(get(&t, gradient, "x", "Gradient"), score, 1e-8, "score");
+        let change = get(&t, hist, "1", "[y = 1]") - get(&t, hist, "0", "[y = 1]");
+        close(
+            change,
+            f64::from(shift) * 13.0 / 23.66,
+            1e-10,
+            "threshold change",
+        );
+        assert_eq!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("MAXITERATIONS")),
+            shift != 0
+        );
+    }
+}
+
 #[test]
 fn ordinal_multinomial_with_the_cumulative_logit() {
     let t = tables_of(&format!(
@@ -4395,6 +4527,46 @@ BEGIN DATA.
 24 2 0 1.3 1
 END DATA.
 ";
+
+#[test]
+fn ordinal_shift_keeps_aliases_refits_and_robust_scores() {
+    // Centered clm fits with x, g, both or neither. Sandwich meat sums the
+    // outer products of case scores, or of their sums within each id.
+    for shift in [0, -1000000, 1000000] {
+        let model = format!(
+            "{ORDINAL_PANEL}COMPUTE x = x + ({shift}).
+COMPUTE duplicate = x.
+GENLIN y BY g WITH x duplicate /MODEL x g duplicate OFFSET=0.25 DISTRIBUTION=MULTINOMIAL"
+        );
+        for (settings, se) in [
+            ("/CRITERIA COVB=ROBUST", 0.270375206640069),
+            (
+                "/REPEATED SUBJECT=id WITHINSUBJECT=wave COVB=ROBUST",
+                0.270547632222829,
+            ),
+        ] {
+            let t = tables_of(&format!("{model} {settings} /PRINT SOLUTION."));
+            assert_eq!(get(&t, PE, "duplicate", B), 0.0);
+            assert_eq!(cell(&t, PE, "duplicate", SE), &Cell::Empty);
+            close(get(&t, PE, "x", SE), se, 1e-8, settings);
+            let cut = get(&t, PE, "Threshold [y = 1]", B) - f64::from(shift) * get(&t, PE, "x", B);
+            close(cut, -0.692117033705687 - 0.25, 1e-8, "threshold");
+        }
+        let t = tables_of(&format!(
+            "{model} /CRITERIA ANALYSISTYPE=ALL(LR) LCONVERGE=1E-12 /PRINT SUMMARY."
+        ));
+        let title = "Tests of Model Effects";
+        for (effect, kind, expected) in [
+            ("x", "I", 0.900203035915752),
+            ("x", "III", 0.886142134126914),
+            ("g", "I", 0.024289379133393),
+            ("g", "III", 0.024289379133393),
+        ] {
+            let column = format!("Type {kind} / Likelihood Ratio Chi-Square");
+            close(get(&t, title, effect, &column), expected, 1e-8, &column);
+        }
+    }
+}
 
 #[test]
 fn ordinal_multinomial_with_repeated_and_independent_correlation() {

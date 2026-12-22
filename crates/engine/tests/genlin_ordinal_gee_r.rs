@@ -381,6 +381,47 @@ fn exchangeable_association_with_the_logit_link_agrees_with_the_estimating_equat
 }
 
 #[test]
+fn ordinal_shift_preserves_exchangeable_fit_and_subject_covariance() {
+    // Same centered R fit as the exchangeable logit test, with wave translated.
+    for (cov, se) in [("ROBUST", 0.0853668470682), ("MODEL", 0.0866245393454)] {
+        let t = run(&format!(
+            "COMPUTE t = wave.
+COMPUTE wave = wave - 1000000.
+GENLIN y WITH arm wave stress /MODEL arm wave stress DISTRIBUTION=MULTINOMIAL
+  /REPEATED SUBJECT=id WITHINSUBJECT=t CORRTYPE=EXCHANGEABLE COVB={cov}
+  /PRINT SOLUTION HISTORY SUMMARY."
+        ));
+        let pe = "Parameter Estimates";
+        let slope = cell(&t, pe, "wave", "B");
+        near(slope, 0.32681196013, 1e-8, "wave");
+        near(cell(&t, pe, "wave", "Std. Error"), se, 1e-8, cov);
+        let cut = cell(&t, pe, "Threshold [y = 1]", "B");
+        near(cut + slope * 1e6, -0.299078092781, 1e-8, "threshold");
+        let history = t.iter().find(|t| t.title == "Iteration History").unwrap();
+        let Cell::Text(last) = &history.rows.last().unwrap()[0] else {
+            panic!()
+        };
+        near(
+            cell(&t, &history.title, last, "[y = 1]"),
+            cut,
+            1e-12,
+            "history",
+        );
+        near(
+            cell(
+                &t,
+                "Tests of Model Effects",
+                "wave",
+                "Type III / Wald Chi-Square",
+            ),
+            (slope / se).powi(2),
+            1e-7,
+            "Wald",
+        );
+    }
+}
+
+#[test]
 fn ar1_association_with_the_logit_link_agrees_with_the_estimating_equations_in_r() {
     check(
         "AR(1)",
