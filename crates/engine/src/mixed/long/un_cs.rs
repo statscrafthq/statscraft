@@ -3,7 +3,7 @@
 //! Eliminate their normalized mean with pivot P = (A + m C)[S,S]. The remaining
 //! waves again share one C, even if they have different sets of observations.
 
-use super::{Dual, Num, Scaled, exponent, scale, scaled_sum, seeded};
+use super::{Dual, Num, Scaled, exponent, scale, scaled_sum};
 use crate::mixed::{Block, Matrix, dot, mat_vec};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -206,20 +206,81 @@ impl Factor {
     }
 
     pub(super) fn trace(&self, s: usize, t: Option<usize>, product: bool) -> f64 {
-        let (log, _) = eliminate(
-            self.width,
-            &self.patterns,
-            &self.th,
-            &self.units,
-            Some(s),
-            t,
-            product,
-        )
-        .expect("same pivots");
-        scale(
-            if product { -log.ab } else { log.a },
-            -self.units[s] - t.map_or(0, |i| self.units[i]),
-        )
+        let rate = self.th.len() - 1;
+        let (s, t) = if t == Some(rate) {
+            (rate, Some(s))
+        } else {
+            (s, t)
+        };
+        let rho = self.th[rate];
+        // Lift subnormal couplings in the off-wave trace, before applying U.
+        let lift = if s == rate && t != Some(rate) && rho.is_subnormal() {
+            2 * f64::MANTISSA_DIGITS as i32
+        } else {
+            0
+        };
+        // A derivative linking disjoint waves can contribute two factors of rho
+        // before restoring the units of U. Keep those products in range.
+        let mut power = if rho != 0.0 && rho * rho < f64::MIN_POSITIVE {
+            -exponent(rho)
+        } else {
+            0
+        };
+        if power != 0
+            && product
+            && let Some(x) = t.and_then(|k| self.disjoint_variances(s, k, rho))
+        {
+            return x;
+        }
+        loop {
+            let seed = |k| (k, if k == rate { lift } else { power });
+            let (s, t) = (seed(s), t.map(seed));
+            let (log, _) = eliminate(
+                self.width,
+                &self.patterns,
+                &self.th,
+                &self.units,
+                Some(s),
+                t,
+                product,
+            )
+            .expect("same pivots");
+            let x = if product { -log.ab } else { log.a };
+            if power == 0 || x.is_finite() {
+                let unit = |(k, shift): (usize, i32)| self.units[k] + shift;
+                return scale(x, -unit(s) - t.map_or(0, unit));
+            }
+            // Within-wave derivatives can overflow with the same scaling.
+            power /= 2;
+        }
+    }
+
+    // For two variances confined to distinct patterns, the inverse cross block
+    // has only a mean mode. Square it in solve units even if rho H rounded to zero.
+    fn disjoint_variances(&self, s: usize, t: usize, rho: f64) -> Option<f64> {
+        let series = |k| {
+            let i = (0..self.width).find(|&i| index(i, i) == k)?;
+            let mut observed = self.patterns.iter().filter(|p| p.levels.contains(&i));
+            let p = observed.next()?;
+            if observed.next().is_some() {
+                return None;
+            }
+            let start = p.rows.start + p.levels.iter().position(|&x| x == i)?;
+            Some((p.rows.start, (start..p.rows.end).step_by(p.levels.len())))
+        };
+        let (first, a) = series(s)?;
+        let (second, mut b) = series(t)?;
+        if first == second {
+            return None;
+        }
+        let (m, n) = (a.len() as f64, b.len() as f64);
+        let mut x = vec![0.0; self.row_units.len()];
+        for i in a {
+            x[i] = 1.0;
+        }
+        let y = self.solve(&x)[b.next()?];
+        let mode = |k| rho.mul_add(k - 1.0, 1.0);
+        Some(y.times(y.0).times(n / m * mode(m) * mode(n)).value(y.1))
     }
 
     pub(super) fn solve(&self, w: &[f64]) -> Vec<Scaled> {
@@ -480,21 +541,23 @@ fn eliminate(
     patterns: &[Pattern],
     th: &[f64],
     units: &[i32],
-    s: Option<usize>,
-    t: Option<usize>,
+    s: Option<(usize, i32)>,
+    t: Option<(usize, i32)>,
     product: bool,
 ) -> Option<(Dual, Vec<Pivot>)> {
-    let at = seeded(th, s, t);
+    let rate = th.len() - 1;
     let scaled = |k, shift| {
-        let x = at(k);
+        let seed = |axis: Option<(usize, i32)>| match axis {
+            Some((i, power)) if i == k => scale(1.0, if k == rate { shift } else { shift + power }),
+            _ => 0.0,
+        };
         Dual {
-            v: scale(x.v, shift - units[k]),
-            a: scale(x.a, shift),
-            b: scale(x.b, shift),
+            v: scale(th[k], shift - units[k]),
+            a: seed(s),
+            b: seed(t),
             ab: 0.0,
         }
     };
-    let rate = th.len() - 1;
     let rho = scaled(rate, units[rate]);
     let zero = Dual::constant(0.0);
     // Seed a single direction S_st for its trace. For a trace product use
@@ -530,6 +593,40 @@ fn eliminate(
         e
     });
     let mut log = zero;
+    // For an off-wave direction K, track changes to C separately from its
+    // initial derivative K. The second axis differentiates the trace for U.
+    let off = s.is_some_and(|(k, _)| k == rate) && t != s && {
+        let waves: usize = patterns.iter().map(|p| p.rows.len() / p.levels.len()).sum();
+        let change = waves as f64 * rho.v;
+        // Use the ordinary pivot derivatives when a mean or contrast dominates.
+        change.abs() <= (1.0 - rho.v) + change.min(0.0)
+    };
+    let mut delta = if off {
+        vec![vec![zero; width]; width]
+    } else {
+        Vec::new()
+    };
+    // The value and b components hold the scaled C. The a and ab components
+    // hold only the Schur correction to its off-wave derivative.
+    let lift = s.filter(|&(k, _)| k == rate).map_or(0, |(_, e)| e);
+    let direction = |x: Dual| Dual {
+        a: x.a,
+        ab: x.ab,
+        ..zero
+    };
+    let base = |x: Dual| Dual {
+        v: x.v,
+        b: x.b,
+        ..zero
+    };
+    if off {
+        for (i, row) in delta.iter_mut().enumerate() {
+            for (j, x) in row.iter_mut().enumerate() {
+                *x = base(scaled(index(i, j), units[rate]).mul(scaled(rate, lift)));
+            }
+        }
+    }
+    let mut slope = zero;
     let mut factors = Vec::new();
     for (r, p) in patterns.iter().enumerate() {
         let levels = &p.levels;
@@ -593,6 +690,56 @@ fn eliminate(
                 );
             }
         }
+        if off {
+            let wide: Square = delta
+                .iter()
+                .map(|row| {
+                    mean.iter()
+                        .map(|col| {
+                            levels
+                                .iter()
+                                .zip(col)
+                                .fold(zero, |v, (&k, &x)| v + base(row[k]).mul(base(x)))
+                        })
+                        .collect()
+                })
+                .collect();
+            // P_x = (m-1) K + m delta_x. Combine the two K terms using
+            // P^-1 - A^-1 = -m A^-1 G[S,:] before any subtraction.
+            for (i, &a) in levels.iter().enumerate() {
+                for (j, &b) in levels.iter().enumerate() {
+                    let mut part = mean[i][j].mul(direction(delta[a][b]));
+                    if m.v > 1.0 {
+                        let k = between(a, b).a;
+                        if k != 0.0 {
+                            let d = levels
+                                .iter()
+                                .enumerate()
+                                .fold(zero, |v, (l, &u)| v + contrast[i][l].mul(wide[u][j]));
+                            part = part
+                                - d.mul(Dual {
+                                    a: (m.v - 1.0) * k,
+                                    ..zero
+                                });
+                        }
+                    }
+                    slope = slope + m.mul(part);
+                }
+            }
+            if r + 1 < patterns.len() {
+                // Differentiate C - m C[:,S] G'. Scale one factor in each product.
+                for (i, row) in delta.iter_mut().enumerate() {
+                    let before: Vec<_> = levels.iter().map(|&k| base(row[k])).collect();
+                    for (j, x) in row.iter_mut().enumerate() {
+                        for (l, &k) in levels.iter().enumerate() {
+                            let term =
+                                before[l].mul(gain[j][l]) + direction(c[i][k]).mul(wide[j][l]);
+                            *x = *x - m.mul(term);
+                        }
+                    }
+                }
+            }
+        }
         if r + 1 < patterns.len() {
             // After the first gain, keep the direct A + m C form near rho = 1.
             // Only negative correlations can make the scalar b(q+m) vanish.
@@ -649,6 +796,10 @@ fn eliminate(
                 gain: values(gain),
             });
         }
+    }
+    if off {
+        log.a = slope.a;
+        log.ab = slope.ab;
     }
     Some((log, factors))
 }
@@ -970,6 +1121,95 @@ mod tests {
                             relative(x.value(0), -2.0 * tail(n) / 7.0);
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn disjoint_cross_derivatives_keep_their_units_before_multiplication() {
+        let n = 1001;
+        let levels: Vec<_> = (0..n).chain(2048 + n..2048 + 2 * n).collect();
+        let u = scale(1.0, -600);
+        for rho in [u, -u, scale(1.0, -1074), -scale(1.0, -1074), 0.0] {
+            let b = series(&[u, 0.0, u, rho], vec![1.0; 2 * n], levels.clone());
+            let cross = What::D1(1);
+            let actual = b.trace2(cross, cross);
+            if rho == 0.0 {
+                assert_eq!(actual, 0.0);
+            } else {
+                let mean = 1.0 + (n - 1) as f64 * rho;
+                relative(actual, 2.0 * (n as f64 * (rho / u) / mean).powi(2));
+                // A nonzero coupling carries the same two factors of rho
+                // through the Schur update for the two variance derivatives.
+                let h = -0.25;
+                let b = series(&[u, h * u, u, rho], vec![1.0; 2 * n], levels.clone());
+                let det = mean * mean - (n as f64 * rho * h).powi(2);
+                let expected = (n as f64 * (rho / u) * h * mean / det).powi(2);
+                for (s, t) in [(0, 2), (2, 0)] {
+                    relative(b.trace2(What::D1(s), What::D1(t)), expected);
+                }
+                let b = series(&[1.0, 0.0, 1.0, rho], vec![1.0; 2 * n], levels.clone());
+                relative(b.trace2(What::D1(0), What::D1(0)), n as f64);
+            }
+        }
+    }
+
+    #[test]
+    fn weak_wave_traces_keep_the_mean_and_contrast_difference() {
+        let m = 2048;
+        for rho in [
+            1e-20_f64,
+            -1e-20,
+            scale(1.0, -1074),
+            -scale(1.0, -1074),
+            -0.0004,
+            0.25,
+            1.0_f64.next_down(),
+        ] {
+            let slope =
+                -((m * (m - 1)) as f64) * rho / ((1.0 - rho) * rho.mul_add((m - 1) as f64, 1.0));
+            let u = if rho == 1.0_f64.next_down() {
+                1.0
+            } else {
+                1e-300
+            };
+            let b = series(&[u, rho], vec![1.0; m], (0..m).collect());
+            for (s, t) in [(0, 1), (1, 0)] {
+                relative(b.trace(What::D2(s, t)), slope / u);
+                relative(b.trace2(What::D1(s), What::D1(t)), slope / u);
+            }
+            relative(b.trace(What::D1(1)), slope);
+        }
+    }
+
+    #[test]
+    fn weak_wave_traces_include_the_schur_update_on_partial_grids() {
+        let (m, n) = (2048, 1001);
+        let levels: Vec<_> = (0..m + n).collect();
+        let h = 0.25;
+        for rho in [1e-20_f64, -1e-20, 0.0] {
+            let b = series(&[1.0, h, 1.0, rho], vec![1.0; m + n], levels.clone());
+            let slope = |k: usize| {
+                -((k * (k - 1)) as f64) * rho / ((1.0 - rho) * (1.0 + (k - 1) as f64 * rho))
+            };
+            // Regress the partial series on the complete one to separate the two wave counts.
+            let partial = slope(n) / (1.0 - h * h);
+            let check = |x, y| {
+                if rho == 0.0 {
+                    assert_eq!(x, 0.0)
+                } else {
+                    relative(x, y)
+                }
+            };
+            check(b.trace(What::D1(3)), slope(m) + slope(n));
+            for (k, expected) in [slope(m) + h * h * partial, -2.0 * h * partial, partial]
+                .into_iter()
+                .enumerate()
+            {
+                for (s, t) in [(k, 3), (3, k)] {
+                    check(b.trace(What::D2(s, t)), expected);
+                    check(b.trace2(What::D1(s), What::D1(t)), expected);
                 }
             }
         }
