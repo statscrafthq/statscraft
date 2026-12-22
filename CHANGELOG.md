@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.68.1 (2026-12-22)
+
+GLM and UNIANOVA now keep standard errors and test results for custom contrasts with very large or very small coefficients. If a result is outside the numeric range, a warning explains why it is blank.
+
 ## 0.68.0 (2026-12-21)
 
 You can now add a worksheet to an existing workbook or replace one by name with SAVE TRANSLATE /APPEND. MIXED and GENLINMIXED can fit more than 2000 measurements per subject with AR1, ARMA11 or compound symmetry.

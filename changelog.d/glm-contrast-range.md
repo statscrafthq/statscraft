@@ -1,1 +1,0 @@
-* [GLM](docs/commands/glm.md) and [UNIANOVA](docs/commands/unianova.md) keep standard errors and tests for custom contrasts with very large or very small coefficients. A warning identifies results outside the numeric range.
