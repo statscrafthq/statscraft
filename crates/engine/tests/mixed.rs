@@ -1917,6 +1917,19 @@ fn spatial_power_tiny_rate() {
         .unwrap();
         assert!((actual - ll).abs() < 1e-8, "{actual}");
     }
+    // At this spacing even a relative change of 1E-4 rounds back to the same rho.
+    let (engine, t) = run(&format!("{}{fit}", spatial_waves(0.00213, 40)));
+    let rho = cell(
+        &t,
+        "Estimates of Covariance Parameters",
+        "Repeated Measures / SP_POWER rho",
+        "Estimate",
+    )
+    .unwrap();
+    assert!(rho.is_subnormal() && rho == rho * 1.0001);
+    let df = cell(&t, "Estimates of Fixed Effects", "Intercept", "df").unwrap();
+    let predicted = crate::common::saved(&engine, "nu")[0].unwrap();
+    assert!((predicted - df).abs() < 0.001, "{predicted} vs {df}");
 }
 
 // R profiled the intercept and variance out of the successive conditional

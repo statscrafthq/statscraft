@@ -2262,49 +2262,49 @@ struct Predict<'a> {
     shifted: Vec<(f64, Option<Eval>, Option<Eval>)>,
 }
 
-impl<'a> Predict<'a> {
-    fn new(
-        model: &'a Model,
-        e: &'a Eval,
-        th: &'a [f64],
-        sigma: Option<&'a Matrix>,
-        residual_df: Option<f64>,
-        with_df: bool,
-    ) -> Predict<'a> {
-        let shifted = if residual_df.is_some() || sigma.is_none() || !with_df {
-            Vec::new()
-        } else {
-            (0..th.len())
-                .map(|s| {
-                    let unit = e.derivative_units[s];
-                    let h = if unit != 1.0 {
-                        // One derivative unit is rho. Its SE can be hundreds of times larger.
-                        1e-4
+impl Predict<'_> {
+    fn shifts(
+        model: &mut Model,
+        e: &Eval,
+        th: &[f64],
+        sigma: &Matrix,
+    ) -> Vec<(f64, Option<Eval>, Option<Eval>)> {
+        (0..th.len())
+            .map(|s| {
+                let unit = e.derivative_units[s];
+                let h = if unit != 1.0 {
+                    // One derivative unit is rho. Its SE can be hundreds of times larger.
+                    1e-4
+                } else {
+                    let se = sigma[s][s].max(0.0).sqrt();
+                    let h = 1e-4 * th[s].abs().max(se);
+                    if h > 0.0 { h } else { 1e-6 }
+                };
+                let mut at = |d: f64| {
+                    let mut t = th.to_vec();
+                    let rescaled = if unit.is_subnormal() {
+                        // A relative perturbation can round away. Use sqrt(rho) at twice the distance.
+                        let k = model.block_of(s);
+                        let original = model.blocks[k].range_unit;
+                        model.blocks[k].range_unit = original * 0.5;
+                        t[s] = unit.sqrt() * (1.0 + d).sqrt();
+                        Some((k, original))
                     } else {
-                        let se = sigma.map_or(0.0, |m| m[s][s].max(0.0).sqrt());
-                        let h = 1e-4 * th[s].abs().max(se);
-                        if h > 0.0 { h } else { 1e-6 }
-                    };
-                    let at = |d: f64| {
-                        let mut t = th.to_vec();
                         t[s] += d * unit;
-                        model
-                            .valid(&t)
-                            .then(|| model.evaluate(&t, Depth::Objective))
-                            .flatten()
+                        None
                     };
-                    (h, at(h), at(-h))
-                })
-                .collect()
-        };
-        Predict {
-            model,
-            e,
-            th,
-            sigma,
-            residual_df,
-            shifted,
-        }
+                    let shifted = model
+                        .valid(&t)
+                        .then(|| model.evaluate(&t, Depth::Objective))
+                        .flatten();
+                    if let Some((k, original)) = rescaled {
+                        model.blocks[k].range_unit = original;
+                    }
+                    shifted
+                };
+                (h, at(h), at(-h))
+            })
+            .collect()
     }
 
     /// The variance of one combination at θ shifted by d in parameter s.
@@ -4362,6 +4362,30 @@ impl Engine {
             g.robust_used.set(r.is_some());
             r
         });
+        // predictions with random effects, for SOLUTION on RANDOM, TEST after `|` and SAVE
+        // every user of prediction df; SEPRED alone needs predictions without df
+        let with_df = command.random.iter().any(|r| r.solution)
+            || command.save.iter().any(|(t, _)| *t == MixedTemp::Dfpred)
+            || command
+                .tests
+                .iter()
+                .any(|t| t.random.iter().any(|r| !r.is_empty()));
+        // GENLINMIXED intervals of the saved means
+        let glmm_intervals = glmm.is_some_and(|g| {
+            g.command
+                .save
+                .as_ref()
+                .is_some_and(|s| s.intervals.is_some())
+        });
+        let with_df = with_df || glmm_intervals;
+        let shifted = if with_df
+            && command.df_method != DfMethod::Residual
+            && let Some(sigma) = sigma
+        {
+            Predict::shifts(&mut model, e, &fitted.th, sigma)
+        } else {
+            Vec::new()
+        };
         let inf = Infer {
             model: &model,
             e,
@@ -4961,32 +4985,14 @@ impl Engine {
             cin: command.cin,
             dependent: &dep_text,
         };
-        // predictions with random effects, for SOLUTION on RANDOM, TEST after `|` and SAVE
-        // every user of prediction df; SEPRED alone needs predictions without df
-        let with_df = command.random.iter().any(|r| r.solution)
-            || command.save.iter().any(|(t, _)| *t == MixedTemp::Dfpred)
-            || command
-                .tests
-                .iter()
-                .any(|t| t.random.iter().any(|r| !r.is_empty()));
-        // GENLINMIXED intervals of the saved means
-        let glmm_intervals = glmm.is_some_and(|g| {
-            g.command
-                .save
-                .as_ref()
-                .is_some_and(|s| s.intervals.is_some())
-        });
-        let with_df = with_df || glmm_intervals;
         let needs_predict = with_df || command.save.iter().any(|(t, _)| *t == MixedTemp::Sepred);
-        let predict = needs_predict.then(|| {
-            Predict::new(
-                &model,
-                e,
-                &fitted.th,
-                sigma,
-                (command.df_method == DfMethod::Residual).then_some(residual_df),
-                with_df,
-            )
+        let predict = needs_predict.then_some(Predict {
+            model: &model,
+            e,
+            th: &fitted.th,
+            sigma,
+            residual_df: (command.df_method == DfMethod::Residual).then_some(residual_df),
+            shifted,
         });
         // coefficients after `|` of TEST: per effect of a RANDOM (only one may have it) or ALL
         // over every RANDOM in order; each subject gets them divided by the number of subjects
