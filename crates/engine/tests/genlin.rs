@@ -2065,6 +2065,207 @@ fn normal_exchangeable_and_fixed_structures() {
     );
 }
 
+const GEE_BALANCED: &str = "DATA LIST FREE /id x y.
+BEGIN DATA.
+1 -2 4  1 2 12
+2 -2 2  2 2 10
+3 -2 3  3 2 11
+END DATA.";
+
+#[test]
+fn gee_shift_preserves_model_inference() {
+    for shift in [0.0, 1e6] {
+        let t = tables_of(&format!(
+            "{GEE_BALANCED}
+COMPUTE x = x + {shift}.
+GENLIN y WITH x /MODEL x /CRITERIA SCALE=1 ANALYSISTYPE=ALL
+ /REPEATED SUBJECT=id CORRTYPE=INDEPENDENT COVB=MODEL
+ /PRINT SOLUTION SUMMARY LMATRIX COVB."
+        ));
+        let se = get(&t, PE, "x", SE);
+        let wald = get(&t, PE, "x", "Hypothesis Test / Wald Chi-Square");
+        // The two fitted means are 3 and 11. The centered sum of squares is 6 * 4.
+        close(se, (1.0_f64 / 24.0).sqrt(), 1e-11, "slope SE");
+        close(wald, 96.0, 1e-10, "Wald");
+        let cov = "Covariances of Parameter Estimates";
+        close(
+            get(&t, cov, "(Intercept)", "x"),
+            -shift / 24.0,
+            1e-11,
+            "covariance",
+        );
+        close(
+            get(&t, PE, "(Intercept)", B),
+            7.0 - 2.0 * shift,
+            1e-11,
+            "intercept",
+        );
+        let tests = "Tests of Model Effects";
+        close(
+            get(&t, tests, "x", "Type III / Wald Chi-Square"),
+            96.0,
+            1e-10,
+            "slope",
+        );
+        close(
+            get(&t, tests, "(Intercept)", "Type I / Wald Chi-Square"),
+            294.0,
+            1e-9,
+            "mean",
+        );
+        let l = "Contrast Coefficients (L' Matrix): Type I (Intercept)";
+        close(get(&t, l, "x", "L1"), shift, 1e-12, "mean contrast");
+    }
+}
+
+#[test]
+fn gee_shift_reports_poisson_start_and_derivatives_in_original_units() {
+    let t = tables_of(&format!(
+        "{GEE_BALANCED}
+COMPUTE x = x + 1E6.
+GENLIN y WITH x /MODEL x DISTRIBUTION=POISSON LINK=LOG
+ /CRITERIA INITIAL=-125000 0.125 MAXITERATIONS=0
+ /REPEATED SUBJECT=id MAXITERATIONS=0
+ /PRINT HISTORY SOLUTION."
+    ));
+    let hist = "Iteration History";
+    close(get(&t, hist, "0", "(Intercept)"), -125000.0, 1e-12, "start");
+    close(get(&t, PE, "x", B), 0.125, 1e-12, "slope");
+    // At the supplied start the two log means are -1/4 and 1/4.
+    let low = 3.0 * (-0.25_f64).exp();
+    let high = 3.0 * 0.25_f64.exp();
+    let score = (9.0 - low) * 999998.0 + (33.0 - high) * 1000002.0;
+    let info = low * 999998.0_f64.powi(2) + high * 1000002.0_f64.powi(2);
+    let gradient = "Last Evaluation of the Gradient Vector";
+    let hessian = "Last Evaluation of the Hessian Matrix";
+    close(get(&t, gradient, "x", "Gradient"), score, 1e-10, "score");
+    close(get(&t, hessian, "x", "x"), -info, 1e-10, "Hessian");
+}
+
+// R oracle on the unshifted data. Invert each pair's covariance with correlation
+// 1/2 and variances 1/a. Fit by GLS, then sum the outer products of subject
+// scores with each frequency applied once. For each score test, compute the
+// residuals from GLS with the tested column removed at the requested origin.
+const GEE_PAIRS: &str = "DATA LIST FREE /id x y a f.
+BEGIN DATA.
+1 -2 4 1 1   1 1 11 4 1
+2 -1 3 4 2   2 3 13 1 2
+3 -3 2 1 1   3 2  8 1 1
+4  0 8 4 3   4 2  9 4 3
+END DATA.
+WEIGHT BY f.";
+
+#[test]
+fn gee_shift_keeps_cluster_covariance_predictions_and_original_history() {
+    for shift in [0.0, -1e6] {
+        let mut engine = Engine::default();
+        let t = run(
+            &mut engine,
+            &format!(
+                "{GEE_PAIRS}
+COMPUTE x = x + ({shift}).
+COMPUTE duplicate = x.
+GENLIN y WITH x duplicate /MODEL x duplicate SCALEWEIGHT=a
+ /CRITERIA SINGULAR=1E-9
+ /REPEATED SUBJECT=id CORRTYPE=FIXED(0.5) COVB=ROBUST PCONVERGE=1
+ /PRINT HISTORY SOLUTION FIT COVB
+ /SAVE MEANPRED(pred) XBSTDERROR(err)."
+            ),
+        );
+        let slope = 1.71439992005596;
+        let intercept = 6.519436394523834 - shift * slope;
+        close(get(&t, PE, "x", B), slope, 1e-10, "slope");
+        close(get(&t, PE, "(Intercept)", B), intercept, 1e-10, "intercept");
+        close(get(&t, PE, "(Scale)", B), 8.529606436481773, 1e-10, "scale");
+        assert_eq!(get(&t, PE, "duplicate", B), 0.0);
+        assert_eq!(cell(&t, PE, "duplicate", SE), &Cell::Empty);
+        let cov = "Covariances of Parameter Estimates";
+        close(
+            get(&t, cov, "x", "x"),
+            0.1224285397529755,
+            1e-10,
+            "sandwich",
+        );
+        close(
+            get(&t, cov, "x", "(Intercept)"),
+            -0.1142203689161756 - shift * 0.1224285397529755,
+            1e-10,
+            "covariance",
+        );
+        close(
+            get(&t, PE, "x", "Hypothesis Test / Wald Chi-Square"),
+            24.00720527924495,
+            1e-10,
+            "robust Wald",
+        );
+        let hist = "Iteration History";
+        // Only the shifted intercept moves by more than one in the first step.
+        let last = if shift == 0.0 { "1" } else { "2" };
+        assert_eq!(row_keys(find(&t, hist)).last().unwrap(), last);
+        close(
+            get(&t, hist, "0", "(Intercept)"),
+            6.646464646464647 - shift * 1.717171717171717,
+            1e-10,
+            "start",
+        );
+        close(
+            get(&t, hist, last, "(Intercept)"),
+            intercept,
+            1e-10,
+            "last intercept",
+        );
+        close(get(&t, hist, last, "x"), slope, 1e-10, "last slope");
+        let qic = "Quasi-likelihood under Independence Model Criterion (QIC)";
+        close(get(&t, FIT, qic, "Value"), 143.1008804091884, 1e-10, "QIC");
+        close(
+            values(&engine, "pred")[0].unwrap(),
+            3.090636554411913,
+            1e-10,
+            "prediction",
+        );
+        close(
+            values(&engine, "err")[0].unwrap(),
+            1.1348863519018402,
+            1e-10,
+            "prediction SE",
+        );
+    }
+}
+
+#[test]
+fn gee_shift_changes_the_intercept_constraint_but_keeps_the_slope_test() {
+    for (shift, intercept) in [(0, 6.379046688075568), (1000000, 4.620177265397324)] {
+        let t = tables_of(&format!(
+            "{GEE_PAIRS}
+COMPUTE x = x + {shift}.
+GENLIN y WITH x /MODEL x SCALEWEIGHT=a
+ /CRITERIA SCALE=1 ANALYSISTYPE=3(LR)
+ /REPEATED SUBJECT=id CORRTYPE=FIXED(0.5) COVB=MODEL
+ /PRINT SOLUTION SUMMARY."
+        ));
+        close(
+            get(&t, PE, "x", SE).powi(2),
+            0.006595383231737783,
+            1e-12,
+            "model variance",
+        );
+        let tests = "Tests of Model Effects";
+        let score = "Type III / Generalized Score Chi-Square";
+        close(
+            get(&t, tests, "x", score),
+            4.620196394740423,
+            1e-10,
+            "slope",
+        );
+        close(
+            get(&t, tests, "(Intercept)", score),
+            intercept,
+            1e-10,
+            "origin",
+        );
+    }
+}
+
 #[test]
 fn independent_working_correlation_reduces_to_the_generalized_linear_model() {
     let model = "GENLIN visits BY arm WITH time stress /MODEL arm time stress DISTRIBUTION=POISSON";

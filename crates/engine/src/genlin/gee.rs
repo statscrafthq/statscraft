@@ -208,7 +208,7 @@ pub(super) struct GeeFit {
     pub(super) hessian_ok: bool,
     /// How the final estimated matrix was made positive definite.
     pub(super) adjusted: Adjusted,
-    /// b at the start and after every accepted iteration.
+    /// Original coefficients at the start and after every accepted iteration.
     pub(super) history: Vec<Vec<f64>>,
     /// The last generalized score and the information the model-based covariance inverts.
     pub(super) score: Vec<f64>,
@@ -499,6 +499,7 @@ pub(super) fn fit(
     set: &Settings,
     (beta0, phi0): (&[f64], f64),
     parameters: usize,
+    to_original: Option<&Matrix>,
 ) -> Result<GeeFit, String> {
     let q = beta0.len();
     let failed =
@@ -516,7 +517,8 @@ pub(super) fn fit(
         |score: &[f64], inverse: &Matrix| super::dot(score, &mat_vec(inverse, score)).abs();
     let mut converged = set.maxiterations == 0 || q == 0;
     let mut halving_failed = false;
-    let mut history = vec![beta.clone()];
+    let original = |b: &[f64]| to_original.map_or_else(|| b.to_vec(), |m| mat_vec(m, b));
+    let mut history = vec![original(&beta)];
     for iteration in 1..=set.maxiterations {
         if q == 0 {
             break;
@@ -556,9 +558,14 @@ pub(super) fn fit(
         } else if set.update_scale {
             phi = moment(c, s, set, parameters, &residuals(c, set, &mu));
         }
-        let change = super::largest_change(&beta, &next, set.pconverge.relative);
+        let coefficients = original(&next);
+        let change = super::largest_change(
+            history.last().unwrap(),
+            &coefficients,
+            set.pconverge.relative,
+        );
         beta = next;
-        history.push(beta.clone());
+        history.push(coefficients);
         (score, h, meat) = parts(c, x, s, set, &mu, &r, phi, &mut inverses);
         inverse = ginverse_scaled(&h, set.singular).0;
         // a shortened step says nothing about convergence
@@ -608,6 +615,7 @@ pub(super) fn score_statistic(
     basis: &Matrix,
     beta0: &[f64],
     phi0: f64,
+    to_original: Option<&Matrix>,
 ) -> Result<Option<f64>, String> {
     let p = beta0.len();
     let r = basis.first().map_or(0, Vec::len);
@@ -616,7 +624,7 @@ pub(super) fn score_statistic(
         .map(|j| (0..p).map(|i| basis[i][j] * beta0[i]).sum())
         .collect();
     // a constraint that no valid means satisfy leaves the statistic out, not the run aborted
-    let Ok(constrained) = fit(c, &reduced, s, set, (&gamma0, phi0), p) else {
+    let Ok(constrained) = fit(c, &reduced, s, set, (&gamma0, phi0), p, to_original) else {
         return Ok(None);
     };
     if constrained.halving_failed {

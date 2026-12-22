@@ -493,7 +493,9 @@ struct FitBasis {
 }
 
 impl FitBasis {
-    fn for_fit(x: &[Vec<f64>], weights: &[f64], singular: f64) -> Option<Self> {
+    /// With a tolerance, keep Q only for a poorly conditioned design.
+    /// A transformed constraint always needs orthonormal columns.
+    fn qr(x: &[Vec<f64>], weights: &[f64], singular: Option<f64>) -> Option<Self> {
         let p = x.first()?.len();
         let mut columns: Matrix = Vec::with_capacity(p);
         let mut r = vec![vec![0.0; p]; p];
@@ -506,8 +508,8 @@ impl FitBasis {
         };
         // A small residual can lose half its digits to cancellation in the raw
         // cross-products, or fall below the solver's singularity tolerance.
-        let threshold = f64::EPSILON.sqrt().max(singular);
-        let mut needed = false;
+        let threshold = singular.map(|s| f64::EPSILON.sqrt().max(s));
+        let mut needed = threshold.is_none();
         for j in 0..p {
             let mut column: Vec<f64> = x.iter().map(|row| row[j]).collect();
             let total = inner(&column, &column);
@@ -525,7 +527,7 @@ impl FitBasis {
             if !(norm > 0.0 && norm.is_finite()) {
                 return None;
             }
-            needed |= residual <= total * threshold;
+            needed |= threshold.is_some_and(|t| residual <= total * t);
             r[j][j] = norm;
             column.iter_mut().for_each(|v| *v /= norm);
             columns.push(column);
@@ -1128,7 +1130,7 @@ fn scale_score(c: &Cases, family: Family, mu: &[f64], phi: f64) -> (f64, f64) {
 fn fit_glm(c: &Cases, x: &[Vec<f64>], spec: &Spec, start: Option<&[f64]>) -> Option<GlmFit> {
     let basis = if spec.orthogonalize {
         let weights: Vec<f64> = (0..c.n()).map(|i| c.f[i] * c.a(i)).collect();
-        FitBasis::for_fit(x, &weights, spec.criteria.singular)
+        FitBasis::qr(x, &weights, Some(spec.criteria.singular))
     } else {
         None
     };
@@ -2621,7 +2623,7 @@ impl Engine {
             scale,
             criteria: crit,
             full: !crit.kernel,
-            orthogonalize: repeated.is_none(),
+            orthogonalize: !multinomial,
             scale_start,
             k_start,
         };
@@ -2867,8 +2869,18 @@ impl Engine {
                     scale == ScaleMode::Mle,
                     crit.singular,
                 );
-                let g =
-                    gee::fit(&c, &x, s, &set, (&result.b, phi), result.b.len()).map_err(Error)?;
+                let basis = f.basis.as_ref();
+                let fit_x = basis.map_or(&x, |b| &b.q);
+                let g = gee::fit(
+                    &c,
+                    fit_x,
+                    s,
+                    &set,
+                    (&f.beta, phi),
+                    px,
+                    basis.map(|b| &b.inverse),
+                )
+                .map_err(Error)?;
                 if g.halving_failed {
                     warnings.push("The generalized estimating equations stopped: no shortened step kept every mean valid; the results may not be final".into());
                 } else if !g.converged {
@@ -2891,12 +2903,12 @@ impl Engine {
                     _ => 1.0,
                 };
                 let independent = command.print.fit.then(|| {
-                    gee::independent_information(&c, &x, &set, &result.b, phi_q)
+                    gee::independent_information(&c, fit_x, &set, &f.beta, phi_q)
                         .expect("the means of the plain model are valid")
                 });
                 f.beta = g.beta.clone();
                 f.mu = g.mu.clone();
-                result.b = g.beta.clone();
+                result.b = f.coefficients();
                 result.phi = g.phi;
                 result.cov = if r.robust {
                     g.robust.clone()
@@ -3665,13 +3677,19 @@ impl Engine {
                         "expected",
                     )
                 }),
-                (_, _, Some((g, _, _))) => Some((
-                    g.history.clone(),
-                    None,
-                    g.score.clone(),
-                    g.information.clone(),
-                    "expected",
-                )),
+                (_, _, Some((g, _, _))) => {
+                    let (gradient, information) = match basis {
+                        Some(b) => {
+                            let rt = crate::matrix::transpose(&b.r);
+                            (
+                                mat_vec(&rt, &g.score),
+                                times(&times(&rt, &g.information), &b.r),
+                            )
+                        }
+                        None => (g.score.clone(), g.information.clone()),
+                    };
+                    Some((g.history.clone(), None, gradient, information, "expected"))
+                }
                 (Some(f), _, None) => {
                     let (s_one, expected, observed) = derivatives(&c, &x, &spec, f.k, &f.mu);
                     let lls = f
@@ -3952,17 +3970,37 @@ impl Engine {
                             (repeated, &subjects, &gee_fit)
                     {
                         // REPEATED: the generalized score statistic of L b = 0
-                        let basis = null_space(&l, px);
-                        let df = px - basis.first().map_or(0, Vec::len);
+                        let null = null_space(&l, px);
+                        let df = px - null.first().map_or(0, Vec::len);
                         let set = gee::Settings::of(
                             r,
                             (family, command.link, result.k),
                             scale == ScaleMode::Mle,
                             crit.singular,
                         );
-                        let chi =
-                            gee::score_statistic(&c, &x, sub, &set, &l, &basis, &g.beta, g.phi)
-                                .map_err(Error)?;
+                        // Keep the rank of the original hypothesis. In Q coordinates
+                        // the null space is spanned by R N and the rows are L R^-1.
+                        let chi = if let Some(b) = basis
+                            && let Some(n) = FitBasis::qr(&times(&b.r, &null), &vec![1.0; px], None)
+                        {
+                            let work = l.iter().map(|row| b.row(row)).collect();
+                            gee::score_statistic(
+                                &c,
+                                fit_x,
+                                sub,
+                                &set,
+                                &work,
+                                &n.q,
+                                &g.beta,
+                                g.phi,
+                                Some(&n.inverse),
+                            )
+                        } else {
+                            gee::score_statistic(
+                                &c, &x, sub, &set, &l, &null, &result.b, g.phi, None,
+                            )
+                        }
+                        .map_err(Error)?;
                         (chi, df)
                     } else if crit.lr {
                         let (pair, df) = if t == 1 {
