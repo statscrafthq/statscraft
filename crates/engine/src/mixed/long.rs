@@ -17,6 +17,7 @@
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
 //!   of the normal equations. The determinant and traces remain in the original basis.
+//! - UN_CS eliminates observed sets of first-factor levels in un_cs.rs.
 //!
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
@@ -29,6 +30,8 @@ use crate::correlations::{exponent, scale};
 use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
+mod un_cs;
+
 /// ID, DIAG and VC link no two cases and need no structured solver.
 pub(super) fn structured(covtype: CovType) -> bool {
     matches!(
@@ -37,6 +40,7 @@ pub(super) fn structured(covtype: CovType) -> bool {
             | CovType::Arma11
             | CovType::Cs
             | CovType::Csr
+            | CovType::UnCs
             | CovType::SpExp
             | CovType::SpPow
     )
@@ -298,6 +302,7 @@ pub(super) struct Long {
     gaps: Vec<usize>,
     /// Successive spatial correlations and their first and second parameter derivatives.
     transitions: Vec<Option<Transition>>,
+    un_cs: Option<un_cs::Factor>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
     start: usize,
@@ -313,7 +318,12 @@ impl Long {
         let block = model.residual_block(cases[0]);
         let (_, level) = model.repeated.as_ref()?;
         let th = th[block.start..block.start + block.count].to_vec();
-        let (order, gaps, transitions) = if block.covtype.is_spatial() {
+        let mut un_cs = None;
+        let (order, gaps, transitions) = if block.covtype == CovType::UnCs {
+            let (order, factor) = un_cs::Factor::new(block, &th, cases, level)?;
+            un_cs = Some(factor);
+            (order, Vec::new(), Vec::new())
+        } else if block.covtype.is_spatial() {
             let order = coordinate_order(&model.coords, cases);
             let transitions = transitions(
                 block.covtype,
@@ -342,6 +352,7 @@ impl Long {
             root_g,
             gaps,
             transitions,
+            un_cs,
             th,
             start: block.start,
             t: [Vec::new(), Vec::new()],
@@ -366,6 +377,7 @@ impl Long {
         let at = |k: usize| self.th[k];
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
+            CovType::UnCs => self.un_cs.as_ref()?.logdet,
             CovType::SpExp | CovType::SpPow => {
                 // The temporary diagonal stays constant when differentiating.
                 self.log_s(&seeded(&self.th, None, None)).v
@@ -637,6 +649,7 @@ impl Long {
             return v.iter().map(|x| x / self.th[0]).collect();
         }
         self.weighted(v, true, |w| match self.covtype {
+            CovType::UnCs => self.un_cs.as_ref().unwrap().solve(w),
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
                 let variance = Scaled::new(self.th[0]);
@@ -713,6 +726,7 @@ impl Long {
         let variance = Scaled::new(self.th[0]);
         let unit = Scaled::new(1.0);
         match (self.covtype, s, t) {
+            (CovType::UnCs, _, _) => self.un_cs.as_ref().unwrap().times(&self.th, w, s, t),
             (CovType::Cs | CovType::Csr, None, _) => self.compound_apply(w, false, self.th[0]),
             (CovType::Cs, Some(0), None) => w.iter().copied().map(Scaled::new).collect(),
             (CovType::Cs, Some(1), None) => {
@@ -752,6 +766,12 @@ impl Long {
 
     /// tr(B^-1 B_s) (D1) or tr(B^-1 B_st) (D2).
     pub(super) fn trace(&self, what: What) -> f64 {
+        if let Some(factor) = &self.un_cs {
+            return match self.local(what) {
+                Some((Some(s), t)) => factor.trace(s, t, false),
+                _ => 0.0,
+            };
+        }
         match self.local(what) {
             Some((Some(s), None)) => self.log_s(&seeded(&self.th, Some(s), None)).a,
             Some((Some(s), Some(t))) => self.second(s, t),
@@ -764,6 +784,9 @@ impl Long {
         let (Some((Some(s), None)), Some((Some(t), None))) = (self.local(s), self.local(t)) else {
             return 0.0;
         };
+        if let Some(factor) = &self.un_cs {
+            return factor.trace(s, Some(t), true);
+        }
         self.second(s, t) - self.log_s(&seeded(&self.th, Some(s), Some(t))).ab
     }
 
@@ -828,6 +851,7 @@ mod tests {
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
             transitions: vec![],
+            un_cs: None,
             th,
             start: 0,
             t: [vec![], vec![]],

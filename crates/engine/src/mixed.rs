@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS, CSR and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR, UN_CS and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -322,8 +322,13 @@ impl Block {
     /// `effect_of` gives the effect of each column, for VC. A structure over one level is one
     /// variance (its other parameters would enter nothing). `second` is the number of levels
     /// of the second factor of a Kronecker structure, 1 for any other.
-    fn new(covtype: CovType, effect_of: Vec<usize>, start: usize, second: usize) -> Block {
-        let dim = effect_of.len();
+    fn new(
+        covtype: CovType,
+        dim: usize,
+        effect_of: Vec<usize>,
+        start: usize,
+        second: usize,
+    ) -> Block {
         let covtype = if dim == 1 && !matches!(covtype, CovType::Vc | CovType::Diag | CovType::Un) {
             CovType::Id
         } else {
@@ -332,6 +337,7 @@ impl Block {
         let group = match covtype {
             CovType::Vc => effect_of,
             CovType::Id => vec![0; dim],
+            CovType::UnCs => Vec::new(),
             _ => (0..dim).collect(),
         };
         let t = dim;
@@ -394,6 +400,12 @@ impl Block {
             d2[0][1] = true;
             d2[1][0] = true;
             d2[1][1] = !matches!(covtype, CovType::SpLin | CovType::SpLinl);
+        } else if covtype == CovType::UnCs {
+            // Every U entry multiplies rho between distinct repeated levels.
+            d2[count - 1][..count - 1].fill(true);
+            for row in &mut d2[..count - 1] {
+                row[count - 1] = true;
+            }
         } else if block.nonlinear() {
             let at = |s: usize, t: usize, i: usize, j: usize| {
                 let seeded = |k: usize| Dual {
@@ -3883,12 +3895,12 @@ impl Engine {
                     let (subject, types) = if glmm.is_some() {
                         (
                             "REPEATED_MEASURES",
-                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
                         )
                     } else {
                         (
                             "REPEATED",
-                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
+                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
                         )
                     };
                     return Err(Error(format!(
@@ -3920,7 +3932,7 @@ impl Engine {
                 for (gl, (firsts, seconds)) in present.iter().enumerate() {
                     let second = if kronecker { seconds.len() } else { 1 };
                     let dim = firsts.len() * seconds.len();
-                    let mut block = Block::new(covtype, vec![0; dim], start, second);
+                    let mut block = Block::new(covtype, dim, Vec::new(), start, second);
                     if gl == 0 && block.covtype != covtype {
                         warnings.push(one_level(covtype, "REPEATED"));
                     }
@@ -4040,7 +4052,7 @@ impl Engine {
                 ))
             }
             None => {
-                let mut block = Block::new(CovType::Id, vec![0], 0, 1);
+                let mut block = Block::new(CovType::Id, 1, Vec::new(), 0, 1);
                 if glmm.is_some_and(|g| g.unit_scale) {
                     block.count = 0;
                 }
@@ -4103,7 +4115,7 @@ impl Engine {
                         .enumerate()
                         .flat_map(|(k, e)| std::iter::repeat_n(k, e.cells.len()))
                         .collect();
-                    let block = Block::new(r.covtype, effect_of, start, 1);
+                    let block = Block::new(r.covtype, effect_of.len(), effect_of, start, 1);
                     if random_of.last() != Some(&rk) && block.covtype != r.covtype {
                         warnings.push(one_level(r.covtype, "RANDOM"));
                     }

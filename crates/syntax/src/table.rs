@@ -5425,9 +5425,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one\n\
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
                  block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases,\n\
-                 choose ID, DIAG, VC, AR1, ARMA11, CS, CSR, SP_EXPONENTIAL or SP_POWER.\n\
+                 choose ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
                  Both spatial types require one SPCOORDS variable.\n\
-                 These fits avoid storing the full residual matrix. The coordinate can be unevenly spaced\n\
+                 These fits avoid storing the full residual matrix. UN_CS uses only observed pairs,\n\
+                 even on incomplete grids. The spatial coordinate can be unevenly spaced\n\
                  and the cases can be in any order. A RANDOM subject variable\n\
                  must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
                  (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS\n\
@@ -5588,9 +5589,10 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  size. REPEATED_MEASURES orders the cases of each subject by these fields and lets their residuals\n\
                  be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. A\n\
                  subject of more than 2000 repeated measures needs COVARIANCE_TYPE IDENTITY, DIAGONAL,\n\
-                 VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, SP_EXPONENTIAL or SP_POWER.\n\
+                 VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
                  Both spatial types require one SPCOORDS field.\n\
-                 These fits avoid storing the full residual matrix. The coordinate can be unevenly spaced\n\
+                 These fits avoid storing the full residual matrix. UN_CS uses only observed pairs,\n\
+                 even on incomplete grids. The spatial coordinate can be unevenly spaced\n\
                  and the cases can be in any order. The scale is 1\n\
                  for BINOMIAL, POISSON and NEGATIVE_BINOMIAL without repeated measures and estimated otherwise;\n\
                  NORMAL with IDENTITY is MIXED itself. NEGATIVE_BINOMIAL takes its k from the model without\n\
