@@ -1,1 +1,0 @@
-* [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) now keep very small SP\_POWER estimates and their standard errors when the variance is too small to store. A warning identifies results left blank because they fall outside the numeric range.

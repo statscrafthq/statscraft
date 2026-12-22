@@ -4,6 +4,12 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.70.0 (2026-12-22)
+
+MIXED and GENLINMIXED can now fit SP_POWER with one coordinate for more than 2000 measurements per subject. Both commands keep very small correlation estimates and standard errors and warn when a result falls outside the numeric range.
+
+* If the starting correlation for a long series rounds to 0 or 1, the message suggests rescaling the coordinate.
+
 ## 0.69.0 (2026-12-22)
 
 MIXED and GENLINMIXED can now fit more than 2000 measurements per subject with exponential spatial correlation along one coordinate, even when the spacing is uneven. For exponential, Gaussian and spherical correlations, both commands handle very large or very small gaps and report ranges and confidence intervals in the original units.

@@ -1,1 +1,0 @@
-* [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) now fit SP\_POWER with one coordinate for subjects with more than 2000 measurements. If the starting correlation rounds to 0 or 1, the message suggests rescaling the coordinate.
