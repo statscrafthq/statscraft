@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.68.2 (2026-12-22)
+
+GENLIN now gives more accurate slope estimates and standard errors when a predictor is far from zero in ordinal models or models with repeated measurements. This also fixes spurious convergence warnings in ordinal models.
+
 ## 0.68.1 (2026-12-22)
 
 GLM and UNIANOVA now keep standard errors and test results for custom contrasts with very large or very small coefficients. If a result is outside the numeric range, a warning explains why it is blank.

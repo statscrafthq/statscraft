@@ -1,1 +1,0 @@
-* [GENLIN](docs/commands/genlin.md) now fits ordinal models accurately when predictors are far from zero, including models with REPEATED. Large shifts could distort standard errors and trigger a convergence warning.
