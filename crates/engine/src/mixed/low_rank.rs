@@ -68,7 +68,13 @@ pub(super) struct LowRank {
     zvz: Matrix,
     /// I - H K.
     ihk: Matrix,
+    prediction: Option<Box<Prediction>>,
     pub(super) logdet: f64,
+}
+
+struct Prediction {
+    columns: HashMap<(usize, usize, usize), usize>,
+    hex: std::cell::OnceCell<Matrix>,
 }
 
 /// A derivative of V in that form: B's blocks (None where B does not depend on the parameter,
@@ -293,7 +299,9 @@ impl Model {
             }
             rows.push(row);
         }
-        let q = at.len();
+        let mut q = at.len();
+        let mut corrections = Vec::new();
+        let mut long_spatial = false;
         let mut k_mat = vec![vec![0.0; q]; q];
         let mut logdet = 0.0;
         let mut parts = Vec::with_capacity(blocks.len());
@@ -301,7 +309,25 @@ impl Model {
             // a long REPEATED subject alone, every RANDOM low rank: its structure as it is
             let inv = if places.len() > LARGEST_GROUP && self.repeated.is_some() {
                 let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                long_spatial |= self.residual_block(members[0]).covtype == CovType::SpExp;
                 let long = Long::new(self, th, &members)?;
+                // A random effect can distinguish observations at one position.
+                // Undo the temporary diagonal on each extra observation with a
+                // negative rank-one term. More contrasts than columns leave V singular.
+                for (i, loading, variance) in long.ties() {
+                    if corrections.len() >= at.len() {
+                        return None;
+                    }
+                    rows[places[i]].push((q, loading));
+                    corrections.push(variance);
+                    q += 1;
+                }
+                if q > k_mat.len() {
+                    for row in &mut k_mat {
+                        row.resize(q, 0.0);
+                    }
+                    k_mat.resize_with(q, || vec![0.0; q]);
+                }
                 logdet += long.logdet;
                 Solver::Long(Box::new(long))
             } else {
@@ -337,6 +363,9 @@ impl Model {
             });
         }
         let mut g = vec![vec![0.0; q]; q];
+        for (j, variance) in (at.len()..q).zip(corrections) {
+            g[j][j] = -variance;
+        }
         for (k, cols) in &units {
             let block = &self.blocks[self.residuals + k];
             for &(j1, c1) in cols {
@@ -378,6 +407,12 @@ impl Model {
             h,
             zvz,
             ihk,
+            prediction: (long_spatial && !at.is_empty()).then(|| {
+                Box::new(Prediction {
+                    columns: at,
+                    hex: std::cell::OnceCell::new(),
+                })
+            }),
             logdet,
         })
     }
@@ -442,6 +477,52 @@ impl Model {
 }
 
 impl LowRank {
+    /// For SAVE on a long exponential series, avoid another subject solve per case.
+    /// H = G - G Z' V^-1 Z G and H E' X = G Z' V^-1 X, also at shifted parameters.
+    pub(super) fn case_variance(
+        &self,
+        model: &Model,
+        i: usize,
+        lr: &super::RandomRow,
+        c: &Matrix,
+    ) -> Option<f64> {
+        let prediction = self.prediction.as_ref()?;
+        let hex = prediction.hex.get_or_init(|| {
+            let cases = &model.groups[model.group_of[i]];
+            let mut ex = vec![vec![0.0; model.p]; self.q];
+            for part in &self.parts {
+                for (&a, row) in part.at.iter().zip(&part.e) {
+                    let case = cases[a];
+                    for (&j, e) in part.cols.iter().zip(row) {
+                        for (sum, x) in ex[j].iter_mut().zip(&model.x[case]) {
+                            *sum += e * model.root(case) * x;
+                        }
+                    }
+                }
+            }
+            product(&self.h, &ex)
+        });
+        let z: Vec<_> = lr
+            .iter()
+            .map(|&(k, s, col, x)| (prediction.columns[&(k, s, col)], x))
+            .collect();
+        let mut d = model.x[i].clone();
+        let mut random = 0.0;
+        for &(j, x) in &z {
+            for (a, b) in d.iter_mut().zip(&hex[j]) {
+                *a -= x * b;
+            }
+            for &(k, y) in &z {
+                random += x * self.h[j][k] * y;
+            }
+        }
+        let fixed = super::dot(&d, &mat_vec(c, &d));
+        Some(super::rounded_variance(
+            fixed + random,
+            fixed.abs() + random.abs(),
+        ))
+    }
+
     /// V^-1 v.
     pub(super) fn solve(&self, v: &[f64]) -> Vec<f64> {
         let mut out = vec![0.0; self.m];

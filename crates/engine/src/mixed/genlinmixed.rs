@@ -1266,8 +1266,7 @@ impl Glmm<'_> {
                 let eta = model.y[i] - rv + self.offset[c];
                 let (se, df) = match predict {
                     Some(pr) if s.intervals.is_some() => {
-                        let (_, se, df) =
-                            pr.estimate_with(&model.x[i], &random_row(model, i), true);
+                        let (se, df) = pr.case_error(i, &random_row(model, i), true);
                         if let Some(why) = pr.empty_reason(se, df) {
                             warn_empty_intervals(warnings, part.dependent, why);
                         }

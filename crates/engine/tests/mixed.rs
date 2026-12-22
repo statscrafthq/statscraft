@@ -1708,9 +1708,9 @@ fn spatial_structures_agree_with_the_black_box_fits() {
     }
 }
 
-fn spatial_waves(scale: f64) -> String {
+fn spatial_waves(scale: f64, n: i32) -> String {
     let mut data = String::from("DATA LIST LIST /id wave pos b y.\nBEGIN DATA\n");
-    for i in 1..=40 {
+    for i in 1..=n {
         let x = f64::from(i);
         let a = (x + f64::from(i % 3) / 5.0) * scale;
         let b = 0.75 * a;
@@ -1718,6 +1718,95 @@ fn spatial_waves(scale: f64) -> String {
         data.push_str(&format!("1 {i} {a:e} {b:e} {y:e}\n"));
     }
     data + "END DATA.\n"
+}
+
+// R profiled the intercept and variance out of the successive conditional
+// Gaussian densities, including the intercept information in the REML objective.
+#[test]
+fn long_spatial_exponential() {
+    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos)";
+    let data = spatial_waves(1.0, 2001);
+    let (engine, tables) = run(&format!("{data}{fit}."));
+    assert!(
+        !engine.warnings().iter().any(|w| w.starts_with("MIXED")),
+        "{:?}",
+        engine.warnings()
+    );
+    let cov = "Estimates of Covariance Parameters";
+    let range = "Repeated Measures / SP_EXPONENTIAL range";
+    let variance = "Repeated Measures / SP_EXPONENTIAL variance";
+    let likelihood = cell(
+        &tables,
+        "Information Criteria",
+        "-2 Restricted Log Likelihood",
+        "Value",
+    )
+    .unwrap();
+    assert!((likelihood - 5573.6896787039).abs() < 1e-8, "{likelihood}");
+    agree(
+        &tables,
+        "long exponential",
+        &[
+            (cov, range, "Estimate", 0.63499546562),
+            (cov, variance, "Estimate", 1.01553949796),
+        ],
+    );
+    let tied = format!("{data}IF wave = 2001 pos = 1.2.\n");
+    for random in ["", " /RANDOM=INTERCEPT | SUBJECT(id)"] {
+        assert!(
+            crate::common::fails_on(&tied, &format!("{fit}{random}."))
+                .contains("not positive definite at the start")
+        );
+    }
+    // The added observation differs from the first only by a random coefficient.
+    // Its independent contrast contributes log(2*pi*4) + 1 at the optimum.
+    let extra = (1.0_f64 / 3.0).sin() + 2.0_f64.cos() + 2.0;
+    let paired = data.replace("END DATA.", &format!("1 2002 1.2 0 {extra}\nEND DATA."));
+    for scale in [1.0_f64, 1e-8] {
+        let (engine, tables) = run(&format!(
+            "{paired}COMPUTE z = wave = 2002.\nCOMPUTE y = y * {scale:e}.\n\
+             MIXED y BY wave WITH z /RANDOM=z | SUBJECT(id) \
+             /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+             /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=SEPRED(se) DFPRED(nu)."
+        ));
+        // The contrast is observed exactly. Only intercept uncertainty remains.
+        // R differentiated the intercept variance and restricted likelihood.
+        let se = crate::common::saved(&engine, "se")[2001].unwrap();
+        let df = crate::common::saved(&engine, "nu")[2001].unwrap();
+        assert!((se / scale - 0.028193303513).abs() < 1e-8, "{se}");
+        assert!((df - 478.59036).abs() < 0.001, "{df}");
+        let ll = cell(
+            &tables,
+            "Information Criteria",
+            "-2 Restricted Log Likelihood",
+            "Value",
+        )
+        .unwrap();
+        let expected = likelihood + (8.0 * std::f64::consts::PI).ln() + 1.0 + 4002.0 * scale.ln();
+        assert!((ll - expected).abs() < 1e-7, "{ll} vs {expected}");
+        let random = "z [subject = id] / Variance";
+        for (row, column, expected) in [
+            (variance, "Estimate", 1.01553949796),
+            (random, "Estimate", 4.0),
+            (random, "Std. Error", 32.0_f64.sqrt()),
+        ] {
+            let value = cell(&tables, cov, row, column).unwrap() / scale.powi(2);
+            assert!((value - expected).abs() < 1e-6, "{value} vs {expected}");
+        }
+    }
+
+    // The short first subject has different coordinate and wave orders.
+    let data = data.replace(
+        "END DATA.",
+        "0 1 4 0 1\n0 2 2 0 0\n0 3 3 0 -1\n0 4 . 0 1\nEND DATA.",
+    );
+    let (_, tables) = run(&format!("{data}{fit} /PRINT=R."));
+    let r = crate::common::table(&tables, "Residual Covariance (R) Matrix");
+    assert_eq!(r.rows.len(), 3);
+    let v = cell(&tables, cov, variance, "Estimate").unwrap();
+    let range = cell(&tables, cov, range, "Estimate").unwrap();
+    let r12 = cell(&tables, &r.title, "[wave = 1]", "[wave = 2]").unwrap();
+    assert!((r12 - v * (-2.0 / range).exp()).abs() < 1e-12);
 }
 
 /// Dense R check: whiten y and the intercept by Cholesky, profile out the variance
@@ -1770,7 +1859,7 @@ fn spatial_range_units() {
                 let (engine, t) = run(&format!(
                     "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS({coords}) \
                      /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT SOLUTION TESTCOV R HISTORY COVB.",
-                    spatial_waves(scale)
+                    spatial_waves(scale, 40)
                 ));
                 let case = format!("{shape} {coords} {scale:e}");
                 assert!(
@@ -1899,7 +1988,7 @@ fn spatial_range_absolute_convergence_uses_coordinate_units() {
         let (engine, _) = run(&format!(
             "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
              /CRITERIA=MXITER(1) PCONVERGE({criterion}).",
-            spatial_waves(scale)
+            spatial_waves(scale, 40)
         ));
         let limit = engine
             .warnings()
@@ -3748,6 +3837,8 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         "COVTYPE(HF)",
         "COVTYPE(UN)",
         "COVTYPE(SP_POWER) SPCOORDS(id)",
+        "COVTYPE(SP_EXPONENTIAL) SPCOORDS(id x)",
+        "COVTYPE(SP_GAUSSIAN) SPCOORDS(id)",
         "KRONECKER(item) COVTYPE(UN_AR1)",
     ] {
         let source = format!(
@@ -3767,7 +3858,9 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
             "{message}"
         );
         assert!(
-            message.contains("ID, DIAG, VC, AR1, ARMA11, CS or CSR"),
+            message.contains(
+                "ID, DIAG, VC, AR1, ARMA11, CS, CSR or SP_EXPONENTIAL with one SPCOORDS variable"
+            ),
             "{message}"
         );
     }

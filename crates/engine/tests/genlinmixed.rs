@@ -507,8 +507,139 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11 or COMPOUND_SYMMETRY"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY or SP_EXPONENTIAL with one SPCOORDS field"),
         "{error}"
+    );
+}
+
+// Independent conditional Gaussian calculation in R. Whiten adjacent positions
+// within each subject and use QR with five penalty rows for the shared effects.
+#[test]
+fn long_spatial_exponential_grouped_weighted_predictions() {
+    let (engine, tables) = run_engine(&format!(
+        "{}COMPUTE site = 1 + (s <= 3).
+         IF site = 1 y = 5 + 0.4*x + 1.6*(y - 5 - 0.4*x).
+         COMPUTE one = 1.
+         COMPUTE off = 0.1*x.
+         COMPUTE w = 0.6 + MOD(t,7)/5.
+         COMPUTE pos = (t + MOD(t,3)/5)*1E170.
+         IF site = 1 pos = (t + MOD(t,3)/5)*1E-170.
+         COMPUTE wave = MOD(t*101, 2401).
+         VARIABLE LEVEL wd (NOMINAL).
+         SORT CASES BY wd (A) t (D) s (A).
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=one*s REPEATED_MEASURES=wave GROUPING=site
+         COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=pos
+         /FIELDS TARGET=y OFFSET=off ANALYSIS_WEIGHT=w /FIXED EFFECTS=x
+         /RANDOM EFFECTS=wd USE_INTERCEPT=FALSE SUBJECTS=one
+         /BUILD_OPTIONS PCONVERGE=1E-10(RELATIVE) /SAVE PREDICTED_VALUES(pred) CONFIDENCE_INTERVALS(ci).",
+        crate::mixed::LONG_SERIES
+    ));
+    // Prediction error from the inverse cross-product of the augmented design.
+    close(
+        saved(&engine, "ci_Lower", 0),
+        5.56793229416,
+        "first lower limit",
+    );
+    close(
+        saved(&engine, "ci_Upper", 2131),
+        5.75569750855,
+        "last upper limit",
+    );
+    let effects = [
+        -0.41656264011,
+        -0.02696236728,
+        0.71486982337,
+        -0.70567681318,
+        0.43433199720,
+    ];
+    for i in 0..2132 {
+        let wd = saved(&engine, "wd", i) as usize;
+        let expected = 4.76452997650 + 0.40300152970 * saved(&engine, "x", i) + effects[wd - 1];
+        close(
+            saved(&engine, "pred", i),
+            expected,
+            "prediction in input order",
+        );
+    }
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 4.76452997650, 0.26410352747),
+            ("x", 0.30300152970, 0.00342929317),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    for (row, (unit, estimate, se)) in [
+        (1.0, 1.76725369989, 0.467476559),
+        (1e-170, 1.43020011371, 0.513799505),
+        (1.0, 0.66821824821, 0.027976022),
+        (1e170, 1.79612569590, 0.100002132),
+        (1.0, 0.34358461496, 0.243261154),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        close(
+            nth(&tables, cov, row, "Estimate") / unit,
+            estimate,
+            "covariance",
+        );
+        close(
+            nth(&tables, cov, row, "Std. Error") / unit,
+            se,
+            "covariance SE",
+        );
+    }
+    close_to(
+        value(
+            &tables,
+            "Information Criteria",
+            "-2 Restricted Log",
+            "Value",
+        ),
+        4212.0333363524,
+        1e-10,
+        "REML",
+    );
+}
+
+// Iterate the log-link working response in R, profiling the conditional
+// Gaussian likelihood at each step with weights equal to the current means.
+#[test]
+fn long_spatial_exponential_poisson() {
+    let tables = run(&format!(
+        "{}COMPUTE n = TRUNC(y).
+         COMPUTE pos = t + MOD(t,3)/5.
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t
+         COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=pos
+         /FIELDS TARGET=n /TARGET_OPTIONS DISTRIBUTION=POISSON /FIXED EFFECTS=x
+         /BUILD_OPTIONS PCONVERGE=1E-10.",
+        crate::mixed::LONG_SERIES
+    ));
+    estimates(
+        &tables,
+        &[
+            ("Intercept", 1.48991210385, 0.00713807310),
+            ("x", 0.06580223813, 0.00110464590),
+        ],
+    );
+    let cov = "Estimates of Covariance Parameters";
+    close(nth(&tables, cov, 0, "Estimate"), 0.14589933853, "variance");
+    close(nth(&tables, cov, 1, "Estimate"), 0.35103081481, "range");
+    close(
+        nth(&tables, cov, 1, "Std. Error"),
+        0.05028458138,
+        "range SE",
+    );
+    close(
+        value(
+            &tables,
+            "Information Criteria",
+            "-2 Restricted Log Pseudo",
+            "Value",
+        ),
+        -1933.9134203789,
+        "REPL",
     );
 }
 

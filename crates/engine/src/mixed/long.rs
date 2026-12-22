@@ -1,5 +1,5 @@
 //! The residual block of a REPEATED subject of more than `LARGEST_GROUP` cases, taken without
-//! forming it. Over the subject's cases in the order of their levels l_1 < ... < l_m it is
+//! forming it. Over the subject's cases in level order (coordinate order for SP_EXPONENTIAL) it is
 //! B = D S D, D the inverse roots of the regression weights and S the structure over those
 //! levels; B^-1 = D^-1 S^-1 D^-1, and every trace of B is the same trace of S.
 //!
@@ -13,25 +13,72 @@
 //!   1 / rho. AR1 is gamma = rho, where N = I. Factoring at unit variance keeps the scale
 //!   out of pivot products. S^-1 = T N^-1 / sigma^2 and log |S| = m log(sigma^2) + log |N|
 //!   - log |T|, each by tridiagonal elimination in O(m).
+//! - SP_EXPONENTIAL on a line: the same Markov structure as AR1 with phi = exp(-gap / range).
+//!   Each innovation after the first has unit-scale variance (1 - phi)(1 + phi).
 //!
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
 //! tr(S^-1 S_s S^-1 S_t) = tr(S^-1 S_st) - d2 log |S| / ds dt. tr(S^-1 S_st) runs over the
-//! nonzero entries of S^-1: closed form for CS and CSR, the band of T / sigma^2 for AR1, and
+//! nonzero entries of S^-1: closed form for CS and CSR, the band for AR1 and SP_EXPONENTIAL, and
 //! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
 
-use super::{Dual, Model, Num, What, seeded};
+use super::{Dual, Model, Num, What, distance, seeded};
 use crate::correlations::{exponent, scale};
 use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
-/// Whether a REPEATED subject of more than `LARGEST_GROUP` cases can have this structure:
-/// these four are taken here; ID, DIAG and VC link no two cases and need nothing.
+/// ID, DIAG and VC link no two cases and need no structured solver.
 pub(super) fn structured(covtype: CovType) -> bool {
     matches!(
         covtype,
-        CovType::Ar1 | CovType::Arma11 | CovType::Cs | CovType::Csr
+        CovType::Ar1 | CovType::Arma11 | CovType::Cs | CovType::Csr | CovType::SpExp
     )
+}
+
+fn coordinate_order(coords: &[Vec<f64>], cases: &[usize]) -> Vec<usize> {
+    let mut order: Vec<_> = (0..cases.len()).collect();
+    order.sort_unstable_by(|&a, &b| coords[cases[a]][0].total_cmp(&coords[cases[b]][0]));
+    order
+}
+
+fn transitions<'a>(
+    th: &[f64],
+    order: &[usize],
+    at: impl Fn(usize) -> &'a [f64],
+    unit: f64,
+) -> Vec<Dual> {
+    let rate = seeded(th, Some(1), Some(1))(1).recip();
+    order
+        .windows(2)
+        .map(|w| {
+            let gap = distance(at(w[0]), at(w[1]), unit);
+            Dual::constant(-gap).mul(rate).exp()
+        })
+        .collect()
+}
+
+/// Each run of ties has the same two candidate neighbors, even after changing units.
+pub(super) fn nearest(coords: &[Vec<f64>], cases: &[usize], unit: f64, near: &mut Vec<f64>) {
+    let order = coordinate_order(coords, cases);
+    let at = |i: usize| &coords[cases[order[i]]];
+    let mut i = 0;
+    while i < order.len() {
+        let mut j = i + 1;
+        while j < order.len() && at(j) == at(i) {
+            j += 1;
+        }
+        let left = i.checked_sub(1);
+        let right = (j < order.len()).then_some(j);
+        if let Some(d) = left
+            .into_iter()
+            .chain(right)
+            .map(|k| distance(at(i), at(k), unit))
+            .reduce(f64::min)
+        {
+            near.extend(std::iter::repeat_n(d, j - i));
+        }
+        i = j;
+    }
 }
 
 // Keep the binary exponent separate until the final product or quotient.
@@ -159,11 +206,13 @@ fn tri_times<T: Num>(diag: &[T], off: &[T], v: &[T]) -> Vec<T> {
 /// The residual block of one long REPEATED subject.
 pub(super) struct Long {
     covtype: CovType,
-    /// Positions in the caller's list of cases, in the order of their levels.
+    /// Positions in the caller's list of cases, in calculation order.
     order: Vec<usize>,
     /// The root of the regression weight (D^-1) at each place of `order`.
     root_g: Vec<f64>,
     gaps: Vec<usize>,
+    /// Successive spatial correlations and their first and second range derivatives.
+    transitions: Vec<Dual>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
     start: usize,
@@ -178,22 +227,32 @@ impl Long {
     pub(super) fn new(model: &Model, th: &[f64], cases: &[usize]) -> Option<Long> {
         let block = model.residual_block(cases[0]);
         let (_, level) = model.repeated.as_ref()?;
-        let mut order: Vec<usize> = (0..cases.len()).collect();
-        order.sort_by_key(|&a| level[cases[a]]);
-        let gaps: Vec<usize> = order
-            .windows(2)
-            .map(|w| level[cases[w[1]]] - level[cases[w[0]]])
-            .collect();
-        if gaps.contains(&0) {
-            return None;
-        }
+        let th = th[block.start..block.start + block.count].to_vec();
+        let (order, gaps, transitions) = if block.covtype == CovType::SpExp {
+            let order = coordinate_order(&model.coords, cases);
+            let transitions =
+                transitions(&th, &order, |i| &model.coords[cases[i]], block.range_unit);
+            (order, Vec::new(), transitions)
+        } else {
+            let mut order: Vec<usize> = (0..cases.len()).collect();
+            order.sort_by_key(|&a| level[cases[a]]);
+            let gaps: Vec<usize> = order
+                .windows(2)
+                .map(|w| level[cases[w[1]]] - level[cases[w[0]]])
+                .collect();
+            if gaps.contains(&0) {
+                return None;
+            }
+            (order, gaps, Vec::new())
+        };
         let root_g = order.iter().map(|&a| model.g[cases[a]].sqrt()).collect();
         Long {
             covtype: block.covtype,
             order,
             root_g,
             gaps,
-            th: th[block.start..block.start + block.count].to_vec(),
+            transitions,
+            th,
             start: block.start,
             t: [Vec::new(), Vec::new()],
             n: [Vec::new(), Vec::new()],
@@ -203,10 +262,25 @@ impl Long {
         .factor()
     }
 
+    // At repeated positions the residual contrast is zero. Use the current
+    // variance for the temporary diagonal so the correction scales with y.
+    pub(super) fn ties(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
+        self.transitions
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.v == 1.0)
+            .map(|(i, _)| (self.order[i + 1], 1.0 / self.root_g[i + 1], self.th[0]))
+    }
+
     fn factor(mut self) -> Option<Long> {
         let at = |k: usize| self.th[k];
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
+            CovType::SpExp => {
+                // The temporary diagonal stays constant when differentiating.
+                self.log_s(&seeded(&self.th, None, None)).v
+                    + self.ties().count() as f64 * self.th[0].ln()
+            }
             CovType::Cs | CovType::Csr => {
                 let (c, _, common) = self.compound(self.th[0]);
                 if !(c.0 > 0.0 && common.0 > 0.0) {
@@ -345,11 +419,10 @@ impl Long {
 
     /// log |S|.
     fn log_s(&self, th: &impl Fn(usize) -> Dual) -> Dual {
-        let m = self.order.len() as f64;
+        let m = (self.order.len() - self.ties().count()) as f64;
         match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_log(th),
             _ => {
-                let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
                 let sum = |p: Vec<Dual>| {
                     p.into_iter()
                         .fold(Dual::constant(0.0), |acc, x| acc + x.ln())
@@ -362,6 +435,18 @@ impl Long {
                     b: m * v.b / v.v,
                     ab: -m * v.a * v.b / v.v / v.v,
                 };
+                if self.covtype == CovType::SpExp {
+                    let one = Dual::constant(1.0);
+                    return self
+                        .transitions
+                        .iter()
+                        .filter(|p| p.v != 1.0)
+                        .fold(scale, |acc, p| {
+                            let phi = th(1).chain(p.v, p.a, p.ab);
+                            acc + (one - phi).mul(one + phi).ln()
+                        });
+                }
+                let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
                 scale + sum(pivots(&nd, &no)) - sum(pivots(&td, &to))
             }
         }
@@ -413,6 +498,27 @@ impl Long {
     pub(super) fn solve(&self, v: &[f64]) -> Vec<f64> {
         self.weighted(v, true, |w| match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
+            CovType::SpExp => {
+                // Apply the innovation differences, inverse variances and transpose.
+                let variance = Scaled::new(self.th[0]);
+                let mut out = vec![Scaled::new(0.0); w.len()];
+                let mut at = 0;
+                let mut previous = w[0];
+                for (i, p) in self.transitions.iter().enumerate() {
+                    if p.v == 1.0 {
+                        let difference = w[i + 1] - w[at];
+                        out[i + 1] = variance.divide(difference);
+                        out[at] = out[at].plus(variance.divide(-difference));
+                        continue;
+                    }
+                    let next = (-p.v).mul_add(w[at], w[i + 1]) / ((1.0 - p.v) * (1.0 + p.v));
+                    out[at] = out[at].plus(variance.divide((-p.v).mul_add(next, previous)));
+                    at = i + 1;
+                    previous = next;
+                }
+                out[at] = out[at].plus(variance.divide(previous));
+                out
+            }
             _ => {
                 let variance = Scaled::new(self.th[0]);
                 let inner = tri_solve(&self.n[1], &self.n_piv, w);
@@ -450,6 +556,32 @@ impl Long {
                 let low = scaled_sum(w.iter().copied().chain([-sum]));
                 let factor = if t.is_none() { variance } else { unit };
                 w.iter().map(|x| factor.times((sum - x) + low)).collect()
+            }
+            (CovType::SpExp, _, _) => {
+                // Sweep contributions from the left and right, counting the diagonal once.
+                let mut out: Vec<_> = w.iter().copied().map(Dual::constant).collect();
+                for (i, p) in self.transitions.iter().enumerate() {
+                    out[i + 1] = out[i + 1] + p.mul(out[i]);
+                }
+                let mut tail = Dual::constant(0.0);
+                for (i, p) in self.transitions.iter().enumerate().rev() {
+                    tail = p.mul(Dual::constant(w[i + 1]) + tail);
+                    out[i] = out[i] + tail;
+                }
+                let factor = if s == Some(0) || t == Some(0) {
+                    unit
+                } else {
+                    variance
+                };
+                out.into_iter()
+                    .map(|d| {
+                        factor.times(match (s, t) {
+                            (Some(1), Some(1)) => d.ab,
+                            (Some(1), _) | (_, Some(1)) => d.a,
+                            _ => d.v,
+                        })
+                    })
+                    .collect()
             }
             (_, None, _) | (_, Some(0), None) => {
                 let factor = if s.is_none() { variance } else { unit };
@@ -500,6 +632,14 @@ impl Long {
             _ if s == 0 && t == 0 => 0.0,
             // S = variance times a correlation matrix independent of the variance.
             _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
+            CovType::SpExp => {
+                -2.0 * self
+                    .transitions
+                    .iter()
+                    .filter(|p| p.v != 1.0)
+                    .map(|p| p.v * p.ab / ((1.0 - p.v) * (1.0 + p.v)))
+                    .sum::<f64>()
+            }
             CovType::Ar1 => {
                 let beside: f64 = self.t[1]
                     .iter()
@@ -542,6 +682,7 @@ mod tests {
             order: (0..m).collect(),
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
+            transitions: vec![],
             th,
             start: 0,
             t: [vec![], vec![]],
@@ -865,6 +1006,78 @@ mod tests {
         m.iter()
             .map(|row| row.iter().zip(v).map(|(a, b)| a * b).sum())
             .collect()
+    }
+
+    #[test]
+    fn nearest_distinct_positions_count_each_member_of_a_tie() {
+        let coords = [4.0, 7.0, 4.0, 0.0, 2.0, 4.0].map(|x| vec![x]);
+        let mut near = Vec::new();
+        nearest(&coords, &[2, 1, 0, 4, 3, 5], 2.0, &mut near);
+        assert_eq!(near, [1.0, 1.0, 1.0, 1.0, 1.0, 1.5]);
+    }
+
+    #[test]
+    fn exponential_matches_dense_products_and_traces_in_input_order() {
+        use crate::mixed::{cholesky_inverse, product, trace_product};
+        let pos: [f64; 6] = [2.4, -0.5, 0.0, 8.5, -1.0, 2.35];
+        let roots = [2.0, 0.5, 0.8, 1.25, 1.0, 1.5];
+        let x = [0.4, 1.0, -0.25, 1.4, -2.0, 0.3];
+        let (v, r) = (2.5, 1.75);
+        let coords = pos.map(|p| vec![p * 1e170]);
+        let mut block = unit_weight_block(CovType::SpExp, vec![v, r], x.len());
+        block.start = 2;
+        block.order = coordinate_order(&coords, &[0, 1, 2, 3, 4, 5]);
+        block.root_g = block.order.iter().map(|&i| roots[i]).collect();
+        block.transitions = transitions(&block.th, &block.order, |i| &coords[i], 1e170);
+        let block = block.factor().unwrap();
+        // Differentiate each pair's covariance directly in the original order.
+        let dense = |what| -> Vec<Vec<f64>> {
+            (0..x.len())
+                .map(|i| {
+                    (0..x.len())
+                        .map(|j| {
+                            let u = (pos[i] - pos[j]).abs() / r;
+                            let c = (-u).exp() / roots[i] / roots[j];
+                            match what {
+                                What::Value => v * c,
+                                What::D1(2) => c,
+                                What::D1(3) => v * c * u / r,
+                                What::D2(2, 3) | What::D2(3, 2) => c * u / r,
+                                What::D2(3, 3) => v * c * u * (u - 2.0) / (r * r),
+                                _ => 0.0,
+                            }
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let (inv, ld) = cholesky_inverse(&dense(What::Value)).unwrap();
+        let check = |a: f64, b: f64| assert!((a - b).abs() < 1e-10, "{a} vs {b}");
+        check(block.logdet, ld);
+        for (a, b) in block.solve(&x).into_iter().zip(times(&inv, &x)) {
+            check(a, b);
+        }
+        let compare = |what| {
+            let d = dense(what);
+            for (a, b) in block.times(what, &x).into_iter().zip(times(&d, &x)) {
+                check(a, b);
+            }
+            if !matches!(what, What::Value) {
+                check(block.trace(what), trace_product(&inv, &d));
+            }
+        };
+        compare(What::Value);
+        for s in 1..=3 {
+            compare(What::D1(s));
+            for t in 1..=3 {
+                compare(What::D2(s, t));
+                let (a, b) = (What::D1(s), What::D1(t));
+                check(
+                    block.trace2(a, b),
+                    trace_product(&product(&inv, &dense(a)), &product(&inv, &dense(b))),
+                );
+            }
+        }
     }
 
     #[test]

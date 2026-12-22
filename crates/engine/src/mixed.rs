@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS and CSR solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR and one-coordinate SP_EXPONENTIAL solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -2214,6 +2214,10 @@ impl<'a> Predict<'a> {
     }
 
     fn df(&self, var: f64, lf: &[f64], lr: &RandomRow) -> f64 {
+        self.df_by(var, |s, h, e| self.variance_at(s, h, e, lf, lr))
+    }
+
+    fn df_by(&self, var: f64, variance: impl Fn(usize, f64, &Eval) -> f64) -> f64 {
         if let Some(df) = self.residual_df {
             return df;
         }
@@ -2222,12 +2226,9 @@ impl<'a> Predict<'a> {
             .iter()
             .enumerate()
             .map(|(s, (h, up, down))| match (up, down) {
-                (Some(u), Some(dn)) => {
-                    (self.variance_at(s, *h, u, lf, lr) - self.variance_at(s, -h, dn, lf, lr))
-                        / (2.0 * h)
-                }
-                (Some(u), None) => (self.variance_at(s, *h, u, lf, lr) - var) / h,
-                (None, Some(dn)) => (var - self.variance_at(s, -h, dn, lf, lr)) / h,
+                (Some(u), Some(dn)) => (variance(s, *h, u) - variance(s, -h, dn)) / (2.0 * h),
+                (Some(u), None) => (variance(s, *h, u) - var) / h,
+                (None, Some(dn)) => (var - variance(s, -h, dn)) / h,
                 (None, None) => f64::NAN,
             })
             .collect();
@@ -2249,6 +2250,23 @@ impl<'a> Predict<'a> {
             f64::NAN
         };
         (c.estimate, var.sqrt(), df)
+    }
+
+    fn case_error(&self, i: usize, lr: &RandomRow, with_df: bool) -> (f64, f64) {
+        let variance = |e: &Eval| match &e.vi[self.model.group_of[i]] {
+            Inverse::LowRank(group) => group.case_variance(self.model, i, lr, &e.a_inv),
+            Inverse::Dense(_) => None,
+        };
+        let Some(var) = variance(self.e) else {
+            let (_, se, df) = self.estimate_with(&self.model.x[i], lr, with_df);
+            return (se, df);
+        };
+        let df = if with_df {
+            self.df_by(var, |_, _, e| variance(e).expect("same random design"))
+        } else {
+            f64::NAN
+        };
+        (var.sqrt(), df)
     }
 
     /// Why the standard error or df of a combination is empty, None when both are defined.
@@ -3741,17 +3759,21 @@ impl Engine {
                 }
                 // Refuse before allocating per-level parameter pairs or spatial distances.
                 if !matches!(covtype, CovType::Id | CovType::Diag)
-                    && !long::structured(covtype)
+                    && (!long::structured(covtype)
+                        || covtype == CovType::SpExp && coord_vars.len() != 1)
                     && let Some(big) = subjects.iter().map(Vec::len).max()
                     && big > LARGEST_GROUP
                 {
                     let (subject, types) = if glmm.is_some() {
                         (
                             "REPEATED_MEASURES",
-                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11 or COMPOUND_SYMMETRY",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY or SP_EXPONENTIAL with one SPCOORDS field",
                         )
                     } else {
-                        ("REPEATED", "ID, DIAG, VC, AR1, ARMA11, CS or CSR")
+                        (
+                            "REPEATED",
+                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR or SP_EXPONENTIAL with one SPCOORDS variable",
+                        )
                     };
                     return Err(Error(format!(
                         "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}"
@@ -3790,6 +3812,10 @@ impl Engine {
                         // the rate of each level starts from the distances within its subjects
                         let (mut near, mut all) = (Vec::new(), Vec::new());
                         for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
+                            if members.len() > LARGEST_GROUP {
+                                long::nearest(&coords, members, 1.0, &mut near);
+                                continue;
+                            }
                             for &a in members {
                                 let to: Vec<f64> = members
                                     .iter()
@@ -3839,6 +3865,10 @@ impl Engine {
                             near.clear();
                             // A positive gap that rounds to zero still counts in the mean.
                             for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
+                                if members.len() > LARGEST_GROUP {
+                                    long::nearest(&coords, members, unit, &mut near);
+                                    continue;
+                                }
                                 for &a in members {
                                     near.extend(
                                         members
@@ -5378,7 +5408,7 @@ impl Engine {
                                     nz[i].iter().map(move |&(col, z)| (k, s, col, z))
                                 })
                                 .collect();
-                            let (_, se, df) = pr.estimate_with(&model.x[i], &lr, want_df);
+                            let (se, df) = pr.case_error(i, &lr, want_df);
                             // without DFPRED only the standard error counts
                             if let Some(why) = pr.empty_reason(se, if want_df { df } else { 1.0 }) {
                                 warn_empty(

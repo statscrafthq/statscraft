@@ -5425,8 +5425,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one\n\
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
                  block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases,\n\
-                 choose ID, DIAG, VC, AR1, ARMA11, CS or CSR. These structures avoid storing the full residual\n\
-                 matrix. A RANDOM subject variable\n\
+                 choose ID, DIAG, VC, AR1, ARMA11, CS, CSR or SP_EXPONENTIAL with one SPCOORDS variable.\n\
+                 These fits avoid storing the full residual matrix. The coordinate can be unevenly spaced\n\
+                 and the cases can be in any order. A RANDOM subject variable\n\
                  must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
                  (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS\n\
                  (a common covariance plus a diagonal offset), CSR (one variance, one correlation), AR1 (first-order\n\
@@ -5441,7 +5442,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  and SP_LINEARLOG 1 - rho ln(d), these two 0 where they would fall below 0; SP_LINEARLOG needs the\n\
                  measurements of a subject more than 1 apart (at 1 its correlation is 1; an error names a\n\
                  subject with closer ones). PRINT R shows the block of the first subject at its own\n\
-                 coordinates.\n\
+                 coordinates. This matrix can be large for a long series.\n\
                  REPEATED also takes the Kronecker types UN_AR1, UN_CS and UN_UN (or UN@AR1, UN@CS, UN@UN) for\n\
                  measurements crossed by two factors, which need KRONECKER: its variables index an unstructured\n\
                  first factor U, the repeated variables that are not in KRONECKER a second factor B, and two\n\
@@ -5586,8 +5587,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  size. REPEATED_MEASURES orders the cases of each subject by these fields and lets their residuals\n\
                  be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. A\n\
                  subject of more than 2000 repeated measures needs COVARIANCE_TYPE IDENTITY, DIAGONAL,\n\
-                 VARIANCE_COMPONENTS, AR1, ARMA11 or COMPOUND_SYMMETRY: those are fitted without forming its\n\
-                 residual block, while every other structure is formed in full there. The scale is 1\n\
+                 VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY or SP_EXPONENTIAL with one SPCOORDS field.\n\
+                 These fits avoid storing the full residual matrix. The coordinate can be unevenly spaced\n\
+                 and the cases can be in any order. The scale is 1\n\
                  for BINOMIAL, POISSON and NEGATIVE_BINOMIAL without repeated measures and estimated otherwise;\n\
                  NORMAL with IDENTITY is MIXED itself. NEGATIVE_BINOMIAL takes its k from the model without\n\
                  random effects and keeps it. Each RANDOM must name subjects from DATA_STRUCTURE. MAX_ITERATIONS\n\
