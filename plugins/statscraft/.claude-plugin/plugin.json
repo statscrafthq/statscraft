@@ -9,6 +9,6 @@
   },
   "homepage": "https://docs.statscraft.org/connect.html",
   "repository": "https://github.com/statscrafthq/statscraft",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "keywords": ["statistics", "survey", "sav", "syntax", "mcp"]
 }

@@ -27,7 +27,7 @@
   },
   "tools": [],
   "keywords": ["statistics", "survey", "sav", "syntax", "tables", "data analysis"],
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "compatibility": {
     "platforms": []
   }

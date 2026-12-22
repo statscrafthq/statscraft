@@ -334,7 +334,7 @@ fn show_takes_every_keyword_of_the_manual() {
             "SCOMPRESSION|ON|SAVE writes compressed files, zlib compressed for .zsav",
             "EXTENSIONS|none|no longer in use",
             "PLUGINS|none|Statscraft runs no Python or R code",
-            "LICENSE|MIT|open source: every part of Statscraft is included",
+            "LICENSE|MITNC-1.0|excludes Anthropic and related parties under Section 2",
             "UNICODE|ON|Statscraft always works in Unicode",
             "CACHE|20|about speed, memory or messages: no effect",
             // tables follow TNUMBERS, so it has no note

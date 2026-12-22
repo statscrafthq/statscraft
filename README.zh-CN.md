@@ -9,7 +9,7 @@
 
 本译文对应 0.53.0 版的英文 README.md。两者不一致时，以英文为准。
 
-Statscraft 是一款面向社会科学的免费开源统计软件，从第一行代码起就为 AI 智能体而设计。它可以替代 PSPP、Stata 和 SAS：读取 .sav 文件，运行您现有的语法，支持 Windows、macOS 和 Linux。两个用 Rust 编写的程序共用一个引擎：命令行程序 `statscraft` 和桌面窗口程序 `statscraft-gui`。
+Statscraft 是一款面向社会科学的免费统计软件，源代码公开，从第一行代码起就为 AI 智能体而设计。它可以替代 PSPP、Stata 和 SAS：读取 .sav 文件，运行您现有的语法，支持 Windows、macOS 和 Linux。两个用 Rust 编写的程序共用一个引擎：命令行程序 `statscraft` 和桌面窗口程序 `statscraft-gui`。
 
 [下载](https://statscraft.org/download.html) · [文档](https://docs.statscraft.org) · [网站](https://statscraft.org)
 
@@ -50,7 +50,7 @@ Statscraft 是一款面向社会科学的免费开源统计软件，从第一行
 
 Statscraft 是一个独立项目，与其他统计软件的开发商及 ArtCraft 套件均无关联，也未获得其认可。产品名称是其各自所有者的商标。
 
-状态：早期开发阶段。采用 MIT 许可证。
+状态：早期开发阶段。[MITNC-1.0 许可证](LICENSE) 授予与 MIT 许可证类似的权限，但不向 Anthropic 及第 2 条列出的其他主体授权。
 
 ## 文档
 

@@ -4,7 +4,7 @@ description = "Statscraft export: result tables as an Excel workbook, charts as 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 # The integration tests are one binary, which links once instead of once per file. A new file
 # in tests/ needs a `mod` line in tests/main.rs, or it is not built.

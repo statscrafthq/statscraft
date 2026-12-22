@@ -4,7 +4,7 @@ description = "Statscraft engine: executes parsed commands on a dataset"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license-file.workspace = true
 repository.workspace = true
 # The integration tests are two binaries instead of one per file, which linked for minutes after
 # every engine edit. A new file in tests/ needs a `mod` line in tests/main.rs (or in

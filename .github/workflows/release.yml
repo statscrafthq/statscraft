@@ -191,6 +191,7 @@ jobs:
             unzip -q "$bundle" -d "$dir"
             npx --yes @anthropic-ai/mcpb@2.1.2 validate "$dir/manifest.json"
           done
+          cp LICENSE plugins/statscraft/skills/statscraft-analysis/
           cd plugins/statscraft/skills
           zip -qr "$GITHUB_WORKSPACE/packages/statscraft-$version-skill.zip" statscraft-analysis
       - uses: actions/upload-artifact@v7

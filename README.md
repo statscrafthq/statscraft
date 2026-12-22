@@ -7,7 +7,7 @@
 
 English · [Español](README.es.md) · [简体中文](README.zh-CN.md)
 
-Statscraft is a free, open-source statistics package for the social sciences, built AI-native from the first line. It is an alternative to SPSS, PSPP, Stata and SAS: it reads .sav files and runs your existing syntax, on Windows, macOS and Linux. Two programs written in Rust share one engine: the command line `statscraft` and the desktop window `statscraft-gui`.
+Statscraft is a free, source-available statistics package for the social sciences, built AI-native from the first line. It is an alternative to SPSS, PSPP, Stata and SAS: it reads .sav files and runs your existing syntax, on Windows, macOS and Linux. Two programs written in Rust share one engine: the command line `statscraft` and the desktop window `statscraft-gui`.
 
 [Download](https://statscraft.org/download.html) · [Documentation](https://docs.statscraft.org) · [Website](https://statscraft.org)
 
@@ -48,7 +48,7 @@ The [command pages](docs/commands/README.md) list every command.
 
 Statscraft is an independent project. It is not affiliated with or endorsed by the makers of other statistics software or the ArtCraft suite. Product names are trademarks of their owners.
 
-Status: early development. Licensed under MIT.
+Status: early development. The [MITNC-1.0 license](LICENSE) grants MIT-style permissions but excludes Anthropic and the other parties listed in Section 2.
 
 ## Documentation
 

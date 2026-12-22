@@ -9,7 +9,7 @@
 
 Esta traducción sigue el README.md en inglés de la versión 0.54.0. Si los dos textos no coinciden, vale el inglés.
 
-Statscraft es un programa de estadística libre y de código abierto para las ciencias sociales, pensado desde la primera línea para trabajar con agentes de IA. Es una alternativa a PSPP, Stata y SAS: lee archivos .sav y ejecuta la sintaxis que ya tiene, en Windows, macOS y Linux. Dos programas escritos en Rust comparten un mismo motor: la línea de comandos `statscraft` y la ventana de escritorio `statscraft-gui`.
+Statscraft es un programa gratuito de estadística para las ciencias sociales con código fuente disponible, pensado desde la primera línea para trabajar con agentes de IA. Es una alternativa a PSPP, Stata y SAS: lee archivos .sav y ejecuta la sintaxis que ya tiene, en Windows, macOS y Linux. Dos programas escritos en Rust comparten un mismo motor: la línea de comandos `statscraft` y la ventana de escritorio `statscraft-gui`.
 
 [Descargar](https://statscraft.org/download.html) · [Documentación](https://docs.statscraft.org) · [Sitio web](https://statscraft.org)
 
@@ -50,7 +50,7 @@ Las [páginas de comandos](docs/commands/README.md) (en inglés) describen cada 
 
 Statscraft es un proyecto independiente. No está afiliado ni respaldado por los fabricantes de otros programas de estadística ni por la suite ArtCraft. Los nombres de productos son marcas de sus propietarios.
 
-Estado: en desarrollo temprano. Licencia MIT.
+Estado: en desarrollo temprano. La [licencia MITNC-1.0](LICENSE) concede permisos similares a los de la licencia MIT, pero excluye a Anthropic y a las demás partes indicadas en la sección 2.
 
 ## Documentación
 

@@ -1,7 +1,7 @@
 ---
 name: statscraft-analysis
 description: Analyze survey and statistics data (.sav, .zsav, .sps) with Statscraft, through its MCP tools or the statscraft command line. Use when the person asks for frequencies, crosstabs, custom tables, means, tests, recodes or other work on a data file, or mentions Statscraft or statistics command syntax.
-license: MIT
+license: LicenseRef-MITNC-1.0
 ---
 
 # Analysis with Statscraft

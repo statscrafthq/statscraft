@@ -24,7 +24,7 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>MIT License</string>
+	<string>Copyright (c) 2026 Tõnis Ormisson (MITNC-1.0)</string>
 	<!-- .sav and .zsav open in the window, .sps in its syntax editor. Statscraft does not own
 	     these formats, so it imports their types; it becomes the default only where no other
 	     program is. .scout, its own output file, opens in an output window; that type is

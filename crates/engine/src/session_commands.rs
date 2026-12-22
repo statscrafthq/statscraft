@@ -968,7 +968,7 @@ impl Engine {
                     "ENVIRONMENT" => {
                         format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
                     }
-                    "LICENSE" => "MIT".into(),
+                    "LICENSE" => "MITNC-1.0".into(),
                     "SCOMPRESSION" => "ON".into(),
                     "TMSRECORDING" => "NO".into(),
                     "$VARS" => "$CASENUM = the case number; $SYSMIS = system-missing; $JDATE, \
@@ -979,7 +979,7 @@ impl Engine {
                     other => self.setting(other),
                 };
                 let note = match name.as_str() {
-                    "LICENSE" => "open source: every part of Statscraft is included",
+                    "LICENSE" => "excludes Anthropic and related parties under Section 2",
                     "SCOMPRESSION" => "SAVE writes compressed files, zlib compressed for .zsav",
                     "TMSRECORDING" => "Statscraft has no TMS BEGIN",
                     "EXTPATHS" => {

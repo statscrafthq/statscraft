@@ -528,7 +528,7 @@ See [The Window menu](#the-window-menu).
 ### Help
 
 - **Documentation** opens this documentation online.
-- **About Statscraft** shows the version, the license (MIT), links to the source code and the documentation, and the licenses of the color themes and fonts.
+- **About Statscraft** shows the version, the license (MITNC-1.0), links to the source code and the documentation, and the licenses of the color themes and fonts.
 - **Check for updates**: see [Updates](#updates).
 
 ## Dialogs
