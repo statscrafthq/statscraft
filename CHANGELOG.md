@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.69.0 (2026-12-22)
+
+MIXED and GENLINMIXED can now fit more than 2000 measurements per subject with exponential spatial correlation along one coordinate, even when the spacing is uneven. For exponential, Gaussian and spherical correlations, both commands handle very large or very small gaps and report ranges and confidence intervals in the original units.
+
 ## 0.68.2 (2026-12-22)
 
 GENLIN now gives more accurate slope estimates and standard errors when a predictor is far from zero in ordinal models or models with repeated measurements. This also fixes spurious convergence warnings in ordinal models.

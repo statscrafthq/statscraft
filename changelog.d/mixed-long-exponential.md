@@ -1,1 +1,0 @@
-* [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) can fit more than 2000 measurements per subject with SP\_EXPONENTIAL and one coordinate, including unevenly spaced observations in any order.
