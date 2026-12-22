@@ -4,13 +4,11 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
-## Unreleased
-
-Statscraft now uses [MITNC-1.0](LICENSE). It excludes Anthropic and the other parties listed in Section 2. Copies already distributed under MIT keep their original license.
-
 ## 0.69.0 (2026-12-22)
 
 MIXED and GENLINMIXED can now fit more than 2000 measurements per subject with exponential spatial correlation along one coordinate, even when the spacing is uneven. For exponential, Gaussian and spherical correlations, both commands handle very large or very small gaps and report ranges and confidence intervals in the original units.
+
+* Statscraft now uses [MITNC-1.0](LICENSE). It excludes Anthropic and the other parties listed in Section 2. Copies already distributed under MIT keep their original license.
 
 ## 0.68.2 (2026-12-22)
 
