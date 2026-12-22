@@ -204,6 +204,22 @@ impl Scaled {
     fn value(self, shift: i32) -> f64 {
         scale(self.0, self.1 + shift)
     }
+
+    // Linearity lets us process entries that would underflow in a separate pass.
+    fn pass(inputs: &mut [Self], w: &mut [f64]) -> Option<i32> {
+        let e = inputs.iter().filter(|x| x.0 != 0.0).map(|x| x.1).max()?;
+        let half = f64::MAX_EXP / 2;
+        let shift = e - e.clamp(-half, half);
+        for (x, y) in inputs.iter_mut().zip(w) {
+            *y = x.value(-shift);
+            if y.abs() < f64::MIN_POSITIVE {
+                *y = 0.0;
+            } else {
+                x.0 = 0.0;
+            }
+        }
+        Some(shift)
+    }
 }
 
 /// T and N of AR1 (`arma` false) or ARMA11 over places with these gaps: the diagonal and the
@@ -574,18 +590,7 @@ impl Long {
             .collect();
         let mut out = vec![0.0; v.len()];
         let mut w = vec![0.0; v.len()];
-        // Linearity lets us process entries that would underflow in a separate pass.
-        while let Some(e) = inputs.iter().filter(|x| x.0 != 0.0).map(|x| x.1).max() {
-            let half = f64::MAX_EXP / 2;
-            let shift = e - e.clamp(-half, half);
-            for (x, y) in inputs.iter_mut().zip(&mut w) {
-                *y = x.value(-shift);
-                if y.abs() < f64::MIN_POSITIVE {
-                    *y = 0.0;
-                } else {
-                    x.0 = 0.0;
-                }
-            }
+        while let Some(shift) = Scaled::pass(&mut inputs, &mut w) {
             for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(apply(&w)) {
                 out[a] += weight(r, x.0).value(shift + x.1);
             }

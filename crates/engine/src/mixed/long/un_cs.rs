@@ -23,8 +23,9 @@ pub(super) struct Factor {
     width: usize,
     patterns: Vec<Pattern>,
     pivots: Vec<Pivot>,
-    normalized: Vec<f64>,
-    shift: i32,
+    th: Vec<f64>,
+    units: Vec<i32>,
+    row_units: Vec<i32>,
     pub(super) logdet: f64,
 }
 
@@ -107,29 +108,44 @@ impl Factor {
             });
         }
         let width = block.dim / block.second;
-        // Remove a common binary scale before multiplying by wave counts or differentiating pivots.
-        let rate = th.len() - 1;
-        let mut normalized = th.to_vec();
-        let powers = th[..rate]
-            .iter()
-            .filter(|&&x| x != 0.0)
-            .map(|&x| exponent(x));
-        let shift = powers
-            .reduce(|e, k| 0.clamp(e.min(k), e.max(k)))
-            .unwrap_or(0);
-        for u in &mut normalized[..rate] {
-            *u = scale(*u, -shift);
+        // U = D H D. Hold D fixed while differentiating, with one power of two per level.
+        let powers: Vec<_> = (0..width)
+            .map(|k| exponent(th[index(k, k)].sqrt()))
+            .collect();
+        let mut observed = vec![false; width];
+        for &i in &order {
+            observed[first(i)] = true;
         }
-        let (log, pivots) = eliminate(width, &patterns, &normalized, None, None, false)?;
+        let mut th = th.to_vec();
+        let rate = th.len() - 1;
+        let mut units = vec![0; th.len()];
+        for i in 0..width {
+            for j in 0..=i {
+                let k = index(i, j);
+                units[k] = powers[i] + powers[j];
+                if !observed[i] || !observed[j] {
+                    th[k] = 0.0;
+                }
+                // Disjoint levels can have unbounded H_ij even though rho H_ij is small.
+                // Transfer excess powers to rho before forming C, leaving room for derivatives.
+                if th[k] != 0.0 {
+                    units[rate] = units[rate].min(units[k] - exponent(th[k]) + f64::MAX_EXP / 4);
+                }
+            }
+        }
+        let row_units: Vec<_> = order.iter().map(|&i| powers[first(i)]).collect();
+        let log_d: f64 = row_units.iter().map(|&e| f64::from(e)).sum();
+        let (log, pivots) = eliminate(width, &patterns, &th, &units, None, None, false)?;
         Some((
             order,
             Self {
                 width,
                 patterns,
                 pivots,
-                normalized,
-                shift,
-                logdet: log.v + cases.len() as f64 * f64::from(shift) * std::f64::consts::LN_2,
+                th,
+                units,
+                row_units,
+                logdet: log.v + 2.0 * log_d * std::f64::consts::LN_2,
             },
         ))
     }
@@ -138,96 +154,117 @@ impl Factor {
         let (log, _) = eliminate(
             self.width,
             &self.patterns,
-            &self.normalized,
+            &self.th,
+            &self.units,
             Some(s),
             t,
             product,
         )
         .expect("same pivots");
-        let unit = |i| {
-            if i == self.normalized.len() - 1 {
-                0
-            } else {
-                self.shift
-            }
-        };
         scale(
             if product { -log.ab } else { log.a },
-            -unit(s) - t.map_or(0, unit),
+            -self.units[s] - t.map_or(0, |i| self.units[i]),
         )
     }
 
     pub(super) fn solve(&self, w: &[f64]) -> Vec<Scaled> {
+        let mut inputs: Vec<_> = w
+            .iter()
+            .zip(&self.row_units)
+            .map(|(&x, &unit)| {
+                let Scaled(v, e) = Scaled::new(x);
+                Scaled(v, e - unit)
+            })
+            .collect();
+        let mut result = vec![Scaled::new(0.0); w.len()];
+        let mut rhs = vec![0.0; w.len()];
+        while let Some(shift) = Scaled::pass(&mut inputs, &mut rhs) {
+            for ((x, &unit), y) in result
+                .iter_mut()
+                .zip(&self.row_units)
+                .zip(self.solve_normalized(&rhs))
+            {
+                *x = x.plus(Scaled(y, shift - unit));
+            }
+        }
+        result
+    }
+
+    fn solve_normalized(&self, w: &[f64]) -> Vec<f64> {
         let mut offset = vec![0.0; self.width];
         let mut means = Vec::new();
         let mut out = vec![0.0; w.len()];
-        let independent = self.normalized.last() == Some(&0.0);
+        let rho = self.th[self.th.len() - 1];
+        let direct = |m: f64| m > 1.0 && m * rho.abs() <= 1.0 - rho;
         for (p, pivot) in self.patterns.iter().zip(&self.pivots) {
             let n = p.levels.len();
             let rows = &w[p.rows.clone()];
-            if independent {
-                for (x, y) in rows
-                    .chunks_exact(n)
-                    .zip(out[p.rows.clone()].chunks_exact_mut(n))
-                {
-                    for (v, row) in y.iter_mut().zip(&pivot.mean) {
-                        *v = dot(row, x);
-                    }
-                }
-                continue;
-            }
             let m = (rows.len() / n) as f64;
-            let mut mean: Vec<_> = (0..n)
+            let center: Vec<_> = (0..n)
                 .map(|k| scaled_sum(rows.iter().skip(k).step_by(n).copied()) / m)
                 .collect();
-            if m > 1.0 {
+            let mut low = vec![0.0; n];
+            if m > 1.0 && !direct(m) {
                 // A rounded mean error is amplified by 1/(1-rho) on the contrast space.
-                let low: Vec<_> = (0..n)
-                    .map(|k| {
-                        scaled_sum(rows.iter().skip(k).step_by(n).flat_map(|&x| [x, -mean[k]])) / m
-                    })
-                    .collect();
+                for (k, d) in low.iter_mut().enumerate() {
+                    *d = scaled_sum(
+                        rows.iter()
+                            .skip(k)
+                            .step_by(n)
+                            .flat_map(|&x| [x, -center[k]]),
+                    ) / m;
+                }
+            }
+            let mean: Vec<_> = p
+                .levels
+                .iter()
+                .enumerate()
+                .map(|(k, &i)| (center[k] + low[k]) - offset[i])
+                .collect();
+            for (x, row) in offset.iter_mut().zip(&pivot.gain) {
+                *x += m * dot(row, &mean);
+            }
+            if m > 1.0 {
                 let mut diff = vec![0.0; n];
                 for (x, y) in rows
                     .chunks_exact(n)
                     .zip(out[p.rows.clone()].chunks_exact_mut(n))
                 {
-                    for k in 0..n {
-                        diff[k] = (x[k] - mean[k]) - low[k];
+                    for (k, &i) in p.levels.iter().enumerate() {
+                        // Subtract a weak common correction directly so it survives at zero inputs.
+                        diff[k] = if direct(m) {
+                            x[k] - offset[i]
+                        } else {
+                            (x[k] - center[k]) - low[k]
+                        };
                     }
                     for (v, row) in y.iter_mut().zip(&pivot.contrast) {
                         *v = dot(row, &diff);
                     }
                 }
-                for (x, d) in mean.iter_mut().zip(low) {
-                    *x += d;
-                }
-            }
-            for (x, &k) in mean.iter_mut().zip(&p.levels) {
-                *x -= offset[k];
-            }
-            for (x, row) in offset.iter_mut().zip(&pivot.gain) {
-                *x += m * dot(row, &mean);
             }
             means.push(mat_vec(&pivot.mean, &mean));
         }
         offset.fill(0.0);
         for ((p, pivot), mut mean) in self.patterns.iter().zip(&self.pivots).zip(means).rev() {
+            let n = p.levels.len();
+            let m = (p.rows.len() / n) as f64;
+            let mut correction = vec![0.0; n];
             for (&x, row) in offset.iter().zip(&pivot.gain) {
-                for (y, r) in mean.iter_mut().zip(row) {
+                for (y, r) in correction.iter_mut().zip(row) {
                     *y -= r * x;
                 }
             }
-            let n = p.levels.len();
-            let m = (p.rows.len() / n) as f64;
-            for (&k, &x) in p.levels.iter().zip(&mean) {
-                offset[k] += m * x;
+            for ((&k, x), &y) in p.levels.iter().zip(&mut mean).zip(&correction) {
+                *x += y;
+                offset[k] += m * *x;
             }
-            for (x, y) in out[p.rows.clone()].iter_mut().zip(mean.iter().cycle()) {
+            let add = if direct(m) { correction } else { mean };
+            for (x, y) in out[p.rows.clone()].iter_mut().zip(add.iter().cycle()) {
                 *x += y;
             }
         }
-        out.into_iter().map(|x| Scaled(x, -self.shift)).collect()
+        out
     }
 
     pub(super) fn times(
@@ -295,12 +332,23 @@ fn eliminate(
     width: usize,
     patterns: &[Pattern],
     th: &[f64],
+    units: &[i32],
     s: Option<usize>,
     t: Option<usize>,
     product: bool,
 ) -> Option<(Dual, Vec<Pivot>)> {
     let at = seeded(th, s, t);
-    let rho = at(th.len() - 1);
+    let scaled = |k, shift| {
+        let x = at(k);
+        Dual {
+            v: scale(x.v, shift - units[k]),
+            a: scale(x.a, shift),
+            b: scale(x.b, shift),
+            ab: 0.0,
+        }
+    };
+    let rate = th.len() - 1;
+    let rho = scaled(rate, units[rate]);
     let zero = Dual::constant(0.0);
     // Seed a single direction S_st for its trace. For a trace product use
     // S + x S_s + y S_t, whose log determinant has cross derivative -tr(S^-1 S_s S^-1 S_t).
@@ -311,10 +359,11 @@ fn eliminate(
         x.ab = 0.0;
         x
     };
-    let u = |i, j| at(index(i, j));
+    let u = |i, j| scaled(index(i, j), 0);
     let a = |i, j| entry(u(i, j).mul(Dual::constant(1.0) - rho));
+    let between = |i, j| entry(scaled(index(i, j), units[rate]).mul(scaled(rate, 0)));
     let mut c: Square = (0..width)
-        .map(|i| (0..width).map(|j| entry(u(i, j).mul(rho))).collect())
+        .map(|i| (0..width).map(|j| between(i, j)).collect())
         .collect();
     let mut log = zero;
     let mut factors = Vec::new();
@@ -346,8 +395,7 @@ fn eliminate(
         }
         log = log + invert(&mut mean)?;
         let mut gain = Vec::new();
-        if r + 1 < patterns.len() {
-            // G = C[:,S] P^-1. On S, C - m G C[S,:] = A[S,S] G' avoids cancellation near rho = 1.
+        if r + 1 < patterns.len() || s.is_none() {
             for row in &c {
                 gain.push(
                     mean.iter()
@@ -360,6 +408,9 @@ fn eliminate(
                         .collect::<Vec<_>>(),
                 );
             }
+        }
+        if r + 1 < patterns.len() {
+            // G = C[:,S] P^-1. On S, C - m G C[S,:] = A[S,S] G' avoids cancellation near rho = 1.
             let mut next = c.clone();
             for i in 0..width {
                 for j in 0..=i {
@@ -447,6 +498,124 @@ mod tests {
 
     fn close(x: f64, y: f64, tol: f64) {
         assert!((x - y).abs() <= tol * (1.0 + y.abs()), "{x} vs {y}");
+    }
+
+    fn relative(x: f64, y: f64) {
+        assert!(y != 0.0 && (x / y - 1.0).abs() < 2e-11, "{x:e} vs {y:e}");
+    }
+
+    #[test]
+    fn weak_wave_coupling_keeps_the_impulse_tail() {
+        for n in [0, 1001] {
+            let m = 2048;
+            let levels: Vec<_> = (0..m + n).collect();
+            let block = Block::new(CovType::UnCs, if n == 0 { m } else { 2 * m }, vec![], 0, m);
+            for rho in [1e-20, -1e-20, 1e-12, -1e-12] {
+                let th = if n == 0 {
+                    vec![1.0, rho]
+                } else {
+                    vec![1.0, 0.5, 2.0, rho]
+                };
+                let (order, f) = Factor::new(&block, &th, &levels, &levels).unwrap();
+                // The second outcome minus half the first has independent variance 1.75.
+                let tail = |k: usize| -rho / ((1.0 - rho) * (1.0 + (k - 1) as f64 * rho));
+                for impulse in [0, m - 1] {
+                    let v: Vec<_> = order
+                        .iter()
+                        .map(|&i| if i == impulse { 1.0 } else { 0.0 })
+                        .collect();
+                    for (&i, x) in order.iter().zip(f.solve(&v)) {
+                        if i % m == impulse {
+                            continue;
+                        }
+                        if i < n && impulse < n {
+                            relative(x.value(0), tail(m) + tail(n) / 7.0);
+                        } else if i < m {
+                            relative(x.value(0), tail(m));
+                        } else if impulse < n {
+                            relative(x.value(0), -2.0 * tail(n) / 7.0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn disjoint_levels_need_only_the_between_wave_covariance() {
+        let block = Block::new(CovType::UnCs, 8, vec![], 0, 4);
+        let u = scale(1.0, -600);
+        let cross = scale(1.0, 430);
+        for rho in [0.0, scale(1.0, -1040)] {
+            let th = [u, cross, u, rho];
+            let (_, f) = Factor::new(&block, &th, &[0, 1, 2, 3], &[0, 1, 6, 7]).unwrap();
+            // The two constant modes have eigenvalues u(1+rho) +/- 2 rho cross.
+            let c = 2.0 * rho * cross / u;
+            relative(f.logdet, 4.0 * u.ln() + (1.0 - c * c).ln());
+            relative(f.solve(&[1.0; 4])[0].value(0), 1.0 / (u * (1.0 + c)));
+            if rho == 0.0 {
+                assert_eq!(f.trace(3, None, false), 0.0);
+            } else {
+                relative(
+                    f.trace(3, None, false),
+                    -4.0 * c * cross / u / (1.0 - c * c),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn disparate_level_scales_keep_observed_pivots_and_traces() {
+        let m = 2001;
+        let block = Block::new(CovType::UnCs, 2 * m, vec![], 0, m);
+        for (u, v, r) in [
+            (1.0_f64, 1e306_f64, 0.0_f64),
+            (1e306, 1.0, 0.0),
+            (1e-250, 1e306, 0.375),
+            (1e306, 1e-250, -0.375),
+        ] {
+            for n in [m, 1203] {
+                let levels: Vec<_> = (0..m + n).collect();
+                let root = u.sqrt() * v.sqrt();
+                let rho = 0.5;
+                let th = [u, r * root, v, rho];
+                let (order, f) =
+                    Factor::new(&block, &th, &levels, &levels).expect("positive observed pivots");
+                // Regress the second outcome on the first. Its residual has n waves
+                // and variance v(1-r^2), independent of the first outcome's m waves.
+                let (a, b) = (m as f64, n as f64);
+                let d = 1.0 - r * r;
+                let log = |k: f64| (k - 1.0) * (1.0 - rho).ln() + (1.0 + (k - 1.0) * rho).ln();
+                relative(f.logdet, a * u.ln() + b * (v * d).ln() + log(a) + log(b));
+                relative(f.trace(0, None, false), (a + b * r * r / d) / u);
+                relative(f.trace(2, None, false), b / (v * d));
+                let slope =
+                    |k: f64| (k - 1.0) * (1.0 / (1.0 + (k - 1.0) * rho) - 1.0 / (1.0 - rho));
+                relative(f.trace(3, None, false), slope(a) + slope(b));
+                if r != 0.0 {
+                    relative(f.trace(1, None, false), -2.0 * b * r / (root * d));
+                    relative(f.trace(0, Some(2), true), b * (r / (root * d)).powi(2));
+                    relative(f.trace(2, Some(3), false), slope(b) / (v * d));
+                }
+                let rhs: Vec<_> = order
+                    .iter()
+                    .map(|&i| if i == m { 1.0 } else { 0.0 })
+                    .collect();
+                let tail = -rho / ((1.0 - rho) * (1.0 + (b - 1.0) * rho));
+                for (&i, x) in order.iter().zip(f.solve(&rhs)) {
+                    let value = if i % m == 0 {
+                        1.0 / (1.0 - rho) + tail
+                    } else {
+                        tail
+                    };
+                    if i >= m {
+                        relative(x.value(0), value / (v * d));
+                    } else if i < n && r != 0.0 {
+                        relative(x.value(0), -r * value / (root * d));
+                    }
+                }
+            }
+        }
     }
 
     #[test]
