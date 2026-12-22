@@ -148,6 +148,16 @@ enum What {
     D2(usize, usize),
 }
 
+// Hold the unit fixed while differentiating. Leave headroom for products of derivatives
+// and keep rho itself in the original coordinates throughout the fit.
+fn power_unit(rho: f64) -> f64 {
+    if rho > 0.0 && !rho.powi(4).is_normal() {
+        rho
+    } else {
+        1.0
+    }
+}
+
 /// A number carrying two first-order parts and their cross part, so that one evaluation of a
 /// structure's formula gives an exact first or second derivative.
 #[derive(Clone, Copy)]
@@ -195,6 +205,9 @@ trait Num: Copy + std::ops::Add<Output = Self> + std::ops::Sub<Output = Self> {
     fn sqrt(self) -> Self;
     fn exp(self) -> Self;
     fn ln(self) -> Self;
+    fn log_rate(self) -> Self {
+        self.ln()
+    }
     fn recip(self) -> Self;
     /// The value without its derivative parts.
     fn val(self) -> f64;
@@ -285,6 +298,13 @@ impl Num for Dual {
     fn ln(self) -> Dual {
         let v = self.v;
         self.chain(v.ln(), 1.0 / v, -1.0 / (v * v))
+    }
+    fn log_rate(self) -> Dual {
+        if power_unit(self.v) == 1.0 {
+            self.ln()
+        } else {
+            self.chain(self.v.ln(), 1.0, -1.0)
+        }
     }
     fn recip(self) -> Dual {
         let v = self.v;
@@ -538,7 +558,7 @@ impl Block {
         let (zero, one) = (T::of(0.0), T::of(1.0));
         let r = th(1);
         let corr = match self.covtype {
-            CovType::SpPow => T::of(d).mul(r.ln()).exp(),
+            CovType::SpPow => T::of(d).mul(r.log_rate()).exp(),
             CovType::SpExp => T::of(-d).mul(r.recip()).exp(),
             CovType::SpGau => {
                 let u = T::of(d).mul(r.recip());
@@ -941,6 +961,8 @@ struct Eval {
     f: f64,
     beta: Vec<f64>,
     a_inv: Matrix,
+    /// Units of the derivatives and inverse information at this evaluation.
+    derivative_units: Vec<f64>,
     grad: Vec<f64>,
     hess: Matrix,
     /// X'V^-1 (dV/dθ_s) V^-1 X for each parameter.
@@ -953,6 +975,22 @@ struct Eval {
     r2: Vec<Vec<Matrix>>,
     /// The expected Hessian, kept beside the one asked for (Hessian depth only).
     hess_expected: Matrix,
+}
+
+impl Eval {
+    fn candidate(&self, th: &[f64], step: &[f64], fraction: f64) -> Vec<f64> {
+        th.iter()
+            .zip(step)
+            .zip(&self.derivative_units)
+            .map(|((&t, &d), &unit)| {
+                if unit == 1.0 {
+                    t - fraction * d
+                } else {
+                    (-fraction * d).mul_add(unit, t)
+                }
+            })
+            .collect()
+    }
 }
 
 /// V^-1 of one group: dense, or in the Woodbury form for a group too large to form V.
@@ -1504,6 +1542,7 @@ impl Model {
             f,
             beta,
             a_inv,
+            derivative_units: Vec::new(),
             grad: Vec::new(),
             hess: Vec::new(),
             b: Vec::new(),
@@ -1515,6 +1554,13 @@ impl Model {
         if depth == Depth::Objective {
             out.vi = vis;
             return Some(out);
+        }
+        out.derivative_units = vec![1.0; k];
+        for b in &self.blocks[..self.residuals] {
+            if b.covtype == CovType::SpPow {
+                let s = b.start + 1;
+                out.derivative_units[s] = power_unit(th[s]);
+            }
         }
         let hessian = matches!(depth, Depth::Hessian { .. });
         let mut tr = vec![0.0; k];
@@ -2230,14 +2276,18 @@ impl<'a> Predict<'a> {
         } else {
             (0..th.len())
                 .map(|s| {
-                    // relative to the parameter or its standard error, whichever is larger, so
-                    // units do not matter and a value near 0 still moves V
-                    let se = sigma.map_or(0.0, |m| m[s][s].max(0.0).sqrt());
-                    let h = 1e-4 * th[s].abs().max(se);
-                    let h = if h > 0.0 { h } else { 1e-6 };
+                    let unit = e.derivative_units[s];
+                    let h = if unit != 1.0 {
+                        // One derivative unit is rho. Its SE can be hundreds of times larger.
+                        1e-4
+                    } else {
+                        let se = sigma.map_or(0.0, |m| m[s][s].max(0.0).sqrt());
+                        let h = 1e-4 * th[s].abs().max(se);
+                        if h > 0.0 { h } else { 1e-6 }
+                    };
                     let at = |d: f64| {
                         let mut t = th.to_vec();
-                        t[s] += d;
+                        t[s] += d * unit;
                         model
                             .valid(&t)
                             .then(|| model.evaluate(&t, Depth::Objective))
@@ -2260,7 +2310,7 @@ impl<'a> Predict<'a> {
     /// The variance of one combination at θ shifted by d in parameter s.
     fn variance_at(&self, s: usize, d: f64, e: &Eval, lf: &[f64], lr: &RandomRow) -> f64 {
         let mut t = self.th.to_vec();
-        t[s] += d;
+        t[s] += d * self.e.derivative_units[s];
         let c = self.model.combo(&t, e, lf, lr);
         Model::combo_cov(e, &c, &c)
     }
@@ -3071,7 +3121,7 @@ fn fit_model(
         let mut rho = 1.0;
         let mut accepted = None;
         for halvings in 0..=command.mxstep {
-            let candidate: Vec<f64> = th.iter().zip(&step).map(|(t, d)| t - rho * d).collect();
+            let candidate = e.candidate(&th, &step, rho);
             if model.valid(&candidate)
                 && let Some(o) = model.evaluate(&candidate, Depth::Objective)
                 && o.f <= e.f + 1e-10 * e.f.abs().max(1.0)
@@ -3321,7 +3371,7 @@ fn boundary_fit(
         let mut rho = 1.0;
         let mut accepted = None;
         for halvings in 0..=command.mxstep {
-            let candidate: Vec<f64> = phi.iter().zip(&step).map(|(p, d)| p - rho * d).collect();
+            let candidate = e.candidate(&phi, &step, rho);
             let (tc, _, _) = from_factor(model, &blocks, &candidate, None);
             if model.valid(&tc)
                 && let Some(o) = model.evaluate(&tc, Depth::Objective)
@@ -5145,6 +5195,7 @@ impl Engine {
         let z = normal_quantile(1.0 - alpha / 2.0);
         let mut cov_rows = Vec::new();
         let mut bound_names = Vec::new();
+        let mut power_loss = false;
         let mut push_block = |block: &Block, groups: Vec<String>| {
             let names = block.names();
             let kinds = block.kinds();
@@ -5180,7 +5231,9 @@ impl Engine {
                     let se = sigma
                         .filter(|_| !fitted.at_bound[s])
                         .map_or(f64::NAN, |m| m[s][s].sqrt());
-                    let wald = est / se;
+                    let derivative_unit = e.derivative_units[s];
+                    let scaled_est = est / derivative_unit;
+                    let wald = scaled_est / se;
                     let (lo, hi) = match kinds[i] {
                         Kind::Positive if unit != 1.0 => {
                             let w = z * se / est;
@@ -5197,19 +5250,34 @@ impl Engine {
                         }
                         Kind::Unit => {
                             // logit(rho) +- z SE / (rho (1 - rho)), back through the logistic
-                            let w = z * se / (est * (1.0 - est));
+                            let w = z * se / (scaled_est * (1.0 - est));
                             let logit = (est / (1.0 - est)).ln();
-                            let back = |x: f64| 1.0 / (1.0 + (-x).exp());
+                            let back = |x: f64| {
+                                let a = (-x.abs()).exp();
+                                if x < 0.0 {
+                                    a / (1.0 + a)
+                                } else {
+                                    1.0 / (1.0 + a)
+                                }
+                            };
                             (back(logit - w), back(logit + w))
                         }
                         Kind::General => (est - z * se, est + z * se),
                     };
+                    let mut result = |value: f64, unit: f64| {
+                        if kinds[i] == Kind::Unit && (value == 0.0 || value.is_infinite()) {
+                            power_loss = true;
+                            Cell::Empty
+                        } else {
+                            reported(value, unit)
+                        }
+                    };
                     row.extend([
-                        reported(se * unit, unit),
-                        number(Some(wald)),
+                        result(se * derivative_unit * unit, unit),
+                        result(wald, 1.0),
                         number(Some(normal_p(wald))),
-                        reported(lo, unit),
-                        reported(hi, unit),
+                        result(lo, unit),
+                        result(hi, unit),
                     ]);
                 }
                 cov_rows.push(row);
@@ -5223,6 +5291,10 @@ impl Engine {
         }
         if range_loss {
             warnings.push("MIXED: spatial range results outside the numeric range are left blank in the original coordinate units".into());
+        }
+        if power_loss {
+            warnings
+                .push("MIXED: SP_POWER results outside the numeric range are left blank.".into());
         }
         if !bound_names.is_empty() {
             let (one, verb) = if bound_names.len() == 1 {

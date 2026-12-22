@@ -57,7 +57,7 @@ struct Transition {
     second: f64,
 }
 
-fn power_transition(gap: f64, rho: f64) -> Transition {
+fn power_transition(gap: f64, rho: f64, unit: f64) -> Transition {
     let log_rho = rho.ln();
     let t = gap * log_rho;
     let phi = t.exp();
@@ -71,12 +71,14 @@ fn power_transition(gap: f64, rho: f64) -> Transition {
         (0.0, 0.0)
     } else if phi < f64::MIN_POSITIVE {
         // Here q rounds to one. Either derivative can survive even if phi does not.
-        let first = (gap.ln() + (gap - 1.0) * log_rho).exp();
-        let second = (gap.ln() + (gap - 1.0).abs().ln() + (gap - 2.0) * log_rho).exp();
+        let shift = if unit == 1.0 { 1.0 } else { 0.0 };
+        let first = (gap.ln() + (gap - shift) * log_rho).exp();
+        let second = (gap.ln() + (gap - 1.0).abs().ln() + (gap - 2.0 * shift) * log_rho).exp();
         (first, second.copysign(gap - 1.0))
     } else {
-        let first = phi * ratio / rho;
-        (first, first * (gap - 1.0) / rho)
+        let rate = rho / unit;
+        let first = phi * ratio / rate;
+        (first, first * (gap - 1.0) / rate)
     };
     Transition {
         phi,
@@ -94,6 +96,7 @@ fn transitions<'a>(
     unit: f64,
 ) -> Vec<Option<Transition>> {
     let r = th[1];
+    let rate_unit = super::power_unit(r);
     order
         .windows(2)
         .map(|w| {
@@ -103,7 +106,7 @@ fn transitions<'a>(
             }
             let gap = distance(a, b, unit);
             if covtype == CovType::SpPow {
-                return Some(power_transition(gap, r));
+                return Some(power_transition(gap, r, rate_unit));
             }
             let t = if gap < f64::MIN_POSITIVE {
                 // A tiny scaled gap can become normal again after division by r.
@@ -1188,7 +1191,7 @@ mod tests {
     fn power_transition_preserves_tiny_roots_and_derivatives() {
         let rho = 1.0 - f64::EPSILON;
         let gap = f64::from_bits(1);
-        let p = power_transition(gap, rho);
+        let p = power_transition(gap, rho, 1.0);
         assert_eq!(p.phi, 1.0);
         relative(p.root, gap.sqrt() * (2.0 * f64::EPSILON).sqrt());
         relative(p.first, 0.5 / f64::EPSILON);
@@ -1201,7 +1204,7 @@ mod tests {
             (f64::MAX, 0.0, 0.0),
             (f64::INFINITY, 0.0, 0.0),
         ] {
-            let p = power_transition(d, 1e-200);
+            let p = power_transition(d, 1e-200, 1.0);
             relative(p.first, first);
             relative(p.second, second);
         }

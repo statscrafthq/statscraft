@@ -527,6 +527,35 @@ fn long_spatial_power_reports_the_group_with_an_unrepresentable_start() {
     );
 }
 
+#[test]
+fn weighted_spatial_power_groups_keep_their_own_rate_units() {
+    let (engine, t) = run_engine(
+        "DATA LIST FREE /site id wave y w.
+         BEGIN DATA.
+         1 1 0 0.5 1   1 1 1 2.5 1   1 2 0 -0.5 1   1 2 1 -2.5 1
+         1 3 0 0 4     1 3 1 0 4     1 4 0 0 4      1 4 1 0 4
+         2 5 0 0.5 1   2 5 1 2.5 1   2 6 0 -0.5 1   2 6 1 -2.5 1
+         2 7 0 0 4     2 7 1 0 4     2 8 0 0 4      2 8 1 0 4
+         END DATA.
+         VARIABLE LEVEL site (NOMINAL).
+         COMPUTE pos = wave.
+         IF site = 2 pos = wave * 0.0015.
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave GROUPING=site
+         COVARIANCE_TYPE=SP_POWER SPCOORDS=pos /FIELDS TARGET=y ANALYSIS_WEIGHT=w
+         /FIXED EFFECTS=site /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE).",
+    );
+    // The normalized pair sums and differences have variances 3 and 1 on 3 and 4 df.
+    // Their difference divided by their sum gives 1/2 with delta-method variance 21/128.
+    let cov = "Estimates of Covariance Parameters";
+    for (row, gap) in [(1, 1.0), (3, 0.0015)] {
+        let rho = 0.5_f64.powf(1.0 / gap);
+        let se = rho * (21.0_f64 / 128.0).sqrt() / (0.5 * gap);
+        close(nth(&t, cov, row, "Estimate") / rho, 1.0, "rate");
+        close(nth(&t, cov, row, "Std. Error") / se, 1.0, "rate SE");
+    }
+    assert!(matches!(engine.warnings(), [w] if w.contains("GENLINMIXED: SP_POWER")));
+}
+
 // Independent conditional Gaussian calculation in R. Whiten adjacent positions
 // within each subject and use QR with five penalty rows for the shared effects.
 #[test]

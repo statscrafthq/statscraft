@@ -1849,6 +1849,76 @@ fn long_spatial_power_rounded_correlation_in_shuffled_data() {
     );
 }
 
+// Transform the range and its standard error from the conditional Gaussian fit in R.
+#[test]
+fn spatial_power_tiny_rate() {
+    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_POWER) SPCOORDS(pos)
+        /CRITERIA MXITER(500) PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV SOLUTION /SAVE=DFPRED(nu).";
+    for (n, scale, range, range_se, ll) in [
+        (
+            2001,
+            0.00245,
+            0.634995447353132,
+            0.043665686816094,
+            5573.68967870387,
+        ),
+        (
+            40,
+            0.004,
+            0.632635406839612,
+            0.310575506631931,
+            111.236054405797,
+        ),
+    ] {
+        let (engine, t) = run(&format!("{}{fit}", spatial_waves(scale, n)));
+        let cov = "Estimates of Covariance Parameters";
+        let rate = |col| cell(&t, cov, "Repeated Measures / SP_POWER rho", col);
+        let log_rho = -1.0 / (scale * range);
+        let relative_se = range_se / (scale * range * range);
+        let width = 1.959963984540054 * relative_se;
+        let lower = rate("95% Confidence Interval / Lower Bound");
+        let df = cell(&t, "Estimates of Fixed Effects", "Intercept", "df").unwrap();
+        let predicted = crate::common::saved(&engine, "nu")[0].unwrap();
+        assert!((predicted - df).abs() < 0.001, "{predicted} vs {df}");
+        if n == 40 {
+            assert_eq!(lower, None);
+            assert!(
+                engine
+                    .warnings()
+                    .iter()
+                    .any(|w| w.contains("SP_POWER") && w.contains("numeric range"))
+            );
+        } else {
+            assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+            assert!((lower.unwrap() / (log_rho - width).exp() - 1.0).abs() < 1e-4);
+            assert!((df - 478.59036).abs() < 0.001, "{df}");
+        }
+        for (col, expected) in [
+            ("Estimate", log_rho.exp()),
+            ("Std. Error", log_rho.exp() * relative_se),
+            ("Wald Z", 1.0 / relative_se),
+            (
+                "95% Confidence Interval / Upper Bound",
+                (log_rho + width).exp(),
+            ),
+        ] {
+            let got = rate(col).expect(col);
+            assert!(
+                (got / expected - 1.0).abs() < 1e-4,
+                "{col}: {got} vs {expected}"
+            );
+        }
+        let actual = cell(
+            &t,
+            "Information Criteria",
+            "-2 Restricted Log Likelihood",
+            "Value",
+        )
+        .unwrap();
+        assert!((actual - ll).abs() < 1e-8, "{actual}");
+    }
+}
+
 // R profiled the intercept and variance out of the successive conditional
 // Gaussian densities, including the intercept information in the REML objective.
 #[test]
