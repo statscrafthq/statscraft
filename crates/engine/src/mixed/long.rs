@@ -1,5 +1,5 @@
 //! The residual block of a REPEATED subject of more than `LARGEST_GROUP` cases, taken without
-//! forming it. Over the subject's cases in level order (coordinate order for SP_EXPONENTIAL) it is
+//! forming it. Over the subject's cases in level order (coordinate order for spatial fits) it is
 //! B = D S D, D the inverse roots of the regression weights and S the structure over those
 //! levels; B^-1 = D^-1 S^-1 D^-1, and every trace of B is the same trace of S.
 //!
@@ -13,7 +13,7 @@
 //!   1 / rho. AR1 is gamma = rho, where N = I. Factoring at unit variance keeps the scale
 //!   out of pivot products. S^-1 = T N^-1 / sigma^2 and log |S| = m log(sigma^2) + log |N|
 //!   - log |T|, each by tridiagonal elimination in O(m).
-//! - SP_EXPONENTIAL on a line: the same Markov structure as AR1 with phi = exp(-gap / range).
+//! - SP_EXPONENTIAL and SP_POWER on a line use the AR1 recurrence with exp(-gap / range) or rho^gap.
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
 //!   of the normal equations. The determinant and traces remain in the original basis.
@@ -21,7 +21,7 @@
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
 //! tr(S^-1 S_s S^-1 S_t) = tr(S^-1 S_st) - d2 log |S| / ds dt. tr(S^-1 S_st) runs over the
-//! nonzero entries of S^-1: closed form for CS and CSR, the band for AR1 and SP_EXPONENTIAL, and
+//! nonzero entries of S^-1: closed form for CS and CSR, the band for AR1 and spatial fits, and
 //! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
 
 use super::{Dual, Model, Num, What, distance, seeded};
@@ -33,7 +33,12 @@ use statscraft_syntax::CovType;
 pub(super) fn structured(covtype: CovType) -> bool {
     matches!(
         covtype,
-        CovType::Ar1 | CovType::Arma11 | CovType::Cs | CovType::Csr | CovType::SpExp
+        CovType::Ar1
+            | CovType::Arma11
+            | CovType::Cs
+            | CovType::Csr
+            | CovType::SpExp
+            | CovType::SpPow
     )
 }
 
@@ -52,7 +57,37 @@ struct Transition {
     second: f64,
 }
 
+fn power_transition(gap: f64, rho: f64) -> Transition {
+    let log_rho = rho.ln();
+    let t = gap * log_rho;
+    let phi = t.exp();
+    let q = -(2.0 * t).exp_m1();
+    let (root, ratio) = if q < f64::MIN_POSITIVE {
+        (gap.sqrt() * (-2.0 * log_rho).sqrt(), -0.5 / log_rho)
+    } else {
+        (q.sqrt(), gap / q)
+    };
+    let (first, second) = if gap.is_infinite() {
+        (0.0, 0.0)
+    } else if phi < f64::MIN_POSITIVE {
+        // Here q rounds to one. Either derivative can survive even if phi does not.
+        let first = (gap.ln() + (gap - 1.0) * log_rho).exp();
+        let second = (gap.ln() + (gap - 1.0).abs().ln() + (gap - 2.0) * log_rho).exp();
+        (first, second.copysign(gap - 1.0))
+    } else {
+        let first = phi * ratio / rho;
+        (first, first * (gap - 1.0) / rho)
+    };
+    Transition {
+        phi,
+        root,
+        first,
+        second,
+    }
+}
+
 fn transitions<'a>(
+    covtype: CovType,
     th: &[f64],
     order: &[usize],
     at: impl Fn(usize) -> &'a [f64],
@@ -67,6 +102,9 @@ fn transitions<'a>(
                 return None;
             }
             let gap = distance(a, b, unit);
+            if covtype == CovType::SpPow {
+                return Some(power_transition(gap, r));
+            }
             let t = if gap < f64::MIN_POSITIVE {
                 // A tiny scaled gap can become normal again after division by r.
                 let Scaled(d, e) = Scaled::new(unit).divide(b[0] - a[0]);
@@ -255,7 +293,7 @@ pub(super) struct Long {
     /// The root of the regression weight (D^-1) at each place of `order`.
     root_g: Vec<f64>,
     gaps: Vec<usize>,
-    /// Successive spatial correlations and their first and second range derivatives.
+    /// Successive spatial correlations and their first and second parameter derivatives.
     transitions: Vec<Option<Transition>>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
@@ -272,10 +310,15 @@ impl Long {
         let block = model.residual_block(cases[0]);
         let (_, level) = model.repeated.as_ref()?;
         let th = th[block.start..block.start + block.count].to_vec();
-        let (order, gaps, transitions) = if block.covtype == CovType::SpExp {
+        let (order, gaps, transitions) = if block.covtype.is_spatial() {
             let order = coordinate_order(&model.coords, cases);
-            let transitions =
-                transitions(&th, &order, |i| &model.coords[cases[i]], block.range_unit);
+            let transitions = transitions(
+                block.covtype,
+                &th,
+                &order,
+                |i| &model.coords[cases[i]],
+                block.range_unit,
+            );
             (order, Vec::new(), transitions)
         } else {
             let mut order: Vec<usize> = (0..cases.len()).collect();
@@ -320,7 +363,7 @@ impl Long {
         let at = |k: usize| self.th[k];
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
-            CovType::SpExp => {
+            CovType::SpExp | CovType::SpPow => {
                 // The temporary diagonal stays constant when differentiating.
                 self.log_s(&seeded(&self.th, None, None)).v
                     + self.ties().count() as f64 * self.th[0].ln()
@@ -479,7 +522,7 @@ impl Long {
                     b: m * v.b / v.v,
                     ab: -m * v.a * v.b / v.v / v.v,
                 };
-                if self.covtype == CovType::SpExp {
+                if self.spatial() {
                     return self.transitions.iter().flatten().fold(scale, |acc, p| {
                         let slope = -2.0 * p.phi * p.first;
                         let curvature =
@@ -536,7 +579,7 @@ impl Long {
     }
 
     pub(super) fn spatial(&self) -> bool {
-        self.covtype == CovType::SpExp
+        self.covtype.is_spatial()
     }
 
     /// W (v - shift) in case order. Difference before centering or fitting
@@ -731,7 +774,7 @@ impl Long {
             _ if s == 0 && t == 0 => 0.0,
             // S = variance times a correlation matrix independent of the variance.
             _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
-            CovType::SpExp => {
+            CovType::SpExp | CovType::SpPow => {
                 -2.0 * self
                     .transitions
                     .iter()
@@ -1122,7 +1165,7 @@ mod tests {
         for (gap, unit) in [(1e-24_f64, 1.0_f64), (1e-200, 1e200)] {
             let coords = [vec![0.0], vec![gap]];
             let mut b = unit_weight_block(CovType::SpExp, vec![3.0, 2.0], 2);
-            b.transitions = transitions(&b.th, &b.order, |i| &coords[i], unit);
+            b.transitions = transitions(b.covtype, &b.th, &b.order, |i| &coords[i], unit);
             let b = b.factor().unwrap();
             assert_eq!(b.ties().count(), 0);
             let h = gap.sqrt() / unit.sqrt();
@@ -1142,18 +1185,53 @@ mod tests {
     }
 
     #[test]
-    fn exponential_matches_dense_products_and_traces_in_input_order() {
+    fn power_transition_preserves_tiny_roots_and_derivatives() {
+        let rho = 1.0 - f64::EPSILON;
+        let gap = f64::from_bits(1);
+        let p = power_transition(gap, rho);
+        assert_eq!(p.phi, 1.0);
+        relative(p.root, gap.sqrt() * (2.0 * f64::EPSILON).sqrt());
+        relative(p.first, 0.5 / f64::EPSILON);
+        relative(p.second, -0.5 / f64::EPSILON);
+        for (d, first, second) in [
+            (1.0, 1.0, 0.0),
+            (1.75, 1.75e-150, 1.3125e50),
+            (2.0, 2e-200, 2.0),
+            (3.0, 0.0, 6e-200),
+            (f64::MAX, 0.0, 0.0),
+            (f64::INFINITY, 0.0, 0.0),
+        ] {
+            let p = power_transition(d, 1e-200);
+            relative(p.first, first);
+            relative(p.second, second);
+        }
+    }
+
+    #[test]
+    fn spatial_matches_dense_products_and_traces_in_input_order() {
+        check_spatial(CovType::SpExp, 1.75, 1e170);
+        check_spatial(CovType::SpPow, 0.63, 1.0);
+    }
+
+    fn check_spatial(kind: CovType, r: f64, unit: f64) {
         use crate::mixed::{cholesky_inverse, product, trace_product};
         let pos: [f64; 6] = [2.4, -0.5, 0.0, 8.5, -1.0, 2.35];
         let roots = [2.0, 0.5, 0.8, 1.25, 1.0, 1.5];
         let x = [0.4, 1.0, -0.25, 1.4, -2.0, 0.3];
-        let (v, r) = (2.5, 1.75);
-        let coords = pos.map(|p| vec![p * 1e170]);
-        let mut block = unit_weight_block(CovType::SpExp, vec![v, r], x.len());
+        let v = 2.5;
+        let corr = |d: f64| {
+            if kind == CovType::SpPow {
+                r.powf(d)
+            } else {
+                (-d / r).exp()
+            }
+        };
+        let coords = pos.map(|p| vec![p * unit]);
+        let mut block = unit_weight_block(kind, vec![v, r], x.len());
         block.start = 2;
         block.order = coordinate_order(&coords, &[0, 1, 2, 3, 4, 5]);
         block.root_g = block.order.iter().map(|&i| roots[i]).collect();
-        block.transitions = transitions(&block.th, &block.order, |i| &coords[i], 1e170);
+        block.transitions = transitions(kind, &block.th, &block.order, |i| &coords[i], unit);
         let block = block.factor().unwrap();
         // Differentiate each pair's covariance directly in the original order.
         let dense = |what| -> Vec<Vec<f64>> {
@@ -1161,14 +1239,19 @@ mod tests {
                 .map(|i| {
                     (0..x.len())
                         .map(|j| {
-                            let u = (pos[i] - pos[j]).abs() / r;
-                            let c = (-u).exp() / roots[i] / roots[j];
+                            let d = (pos[i] - pos[j]).abs();
+                            let c = corr(d) / roots[i] / roots[j];
+                            let (u, k) = if kind == CovType::SpPow {
+                                (d, 1.0)
+                            } else {
+                                (d / r, 2.0)
+                            };
                             match what {
                                 What::Value => v * c,
                                 What::D1(2) => c,
                                 What::D1(3) => v * c * u / r,
                                 What::D2(2, 3) | What::D2(3, 2) => c * u / r,
-                                What::D2(3, 3) => v * c * u * (u - 2.0) / (r * r),
+                                What::D2(3, 3) => v * c * u * (u - k) / (r * r),
                                 _ => 0.0,
                             }
                         })
@@ -1185,7 +1268,7 @@ mod tests {
         w[4][4] = roots[4];
         for pair in [4, 1, 2, 5, 0, 3].windows(2) {
             let (i, j) = (pair[0], pair[1]);
-            let phi = ((pos[i] - pos[j]) / r).exp();
+            let phi = corr(pos[j] - pos[i]);
             let root = (1.0 - phi * phi).sqrt();
             w[j][i] = -phi * roots[i] / root;
             w[j][j] = roots[j] / root;

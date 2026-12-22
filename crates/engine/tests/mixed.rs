@@ -1777,11 +1777,89 @@ fn long_spatial_exponential_near_positions() {
     }
 }
 
+#[test]
+fn long_spatial_power_unrepresentable_starts() {
+    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_POWER) SPCOORDS(pos).";
+    for (scale, endpoint) in [(1e-20, 0), (1e20, 1)] {
+        let error = crate::common::fails_on(&spatial_waves(scale, 2001), fit);
+        assert!(
+            error.contains(&format!(
+                "SP_POWER starting correlation rounds to {endpoint}"
+            )) && error.contains("cannot be represented in the original coordinate units")
+                && error.contains("Rescale"),
+            "{error}"
+        );
+    }
+}
+
+// R profiled the conditional REML objective in rho, then used finite
+// differences in rho and variance for the standard error and logit limits.
+#[test]
+fn long_spatial_power_rounded_correlation_in_shuffled_data() {
+    let second = (1.0_f64 / 3.0).sin() + 2.0_f64.cos() + 1e-12;
+    let (engine, t) = run(&format!(
+        "{}IF wave = 1 pos = 0.
+         IF wave = 2 pos = 1E-24.
+         IF wave = 2 y = {second:e}.
+         COMPUTE shuffle = MOD(wave * 31, 2001).
+         SORT CASES BY shuffle.
+         MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_POWER) SPCOORDS(pos)
+         /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV HISTORY.",
+        spatial_waves(1.0, 2001)
+    ));
+    assert!(
+        !engine.warnings().iter().any(|w| w.starts_with("MIXED")),
+        "{:?}",
+        engine.warnings()
+    );
+    let history = crate::common::table(&t, "Iteration History");
+    let Cell::Number(start) = history.rows[0][5] else {
+        panic!("missing initial rho")
+    };
+    assert!((start - 0.420175010143353).abs() < 1e-12, "{start}");
+    let ll = cell(
+        &t,
+        "Information Criteria",
+        "-2 Restricted Log Likelihood",
+        "Value",
+    )
+    .unwrap();
+    assert!((ll - 5519.44649711668).abs() < 1e-8, "{ll}");
+    let cov = "Estimates of Covariance Parameters";
+    let rho = "Repeated Measures / SP_POWER rho";
+    agree(
+        &t,
+        "near positions",
+        &[
+            (cov, rho, "Estimate", 0.20822785942),
+            (cov, rho, "Std. Error", 0.022412908),
+            (
+                cov,
+                rho,
+                "95% Confidence Interval / Lower Bound",
+                0.16769034,
+            ),
+            (
+                cov,
+                rho,
+                "95% Confidence Interval / Upper Bound",
+                0.25555603,
+            ),
+        ],
+    );
+}
+
 // R profiled the intercept and variance out of the successive conditional
 // Gaussian densities, including the intercept information in the REML objective.
 #[test]
-fn long_spatial_exponential() {
-    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos)";
+fn long_spatial_exponential_and_power() {
+    check_long_spatial("SP_EXPONENTIAL", "range", 0.63499546562);
+    check_long_spatial("SP_POWER", "rho", 0.20704595417);
+}
+
+fn check_long_spatial(shape: &str, parameter: &str, estimate: f64) {
+    let fit =
+        format!("MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS(pos)");
     let data = spatial_waves(1.0, 2001);
     let (engine, tables) = run(&format!("{data}{fit}."));
     assert!(
@@ -1790,8 +1868,8 @@ fn long_spatial_exponential() {
         engine.warnings()
     );
     let cov = "Estimates of Covariance Parameters";
-    let range = "Repeated Measures / SP_EXPONENTIAL range";
-    let variance = "Repeated Measures / SP_EXPONENTIAL variance";
+    let rate = &format!("Repeated Measures / {shape} {parameter}");
+    let variance = &format!("Repeated Measures / {shape} variance");
     let likelihood = cell(
         &tables,
         "Information Criteria",
@@ -1802,9 +1880,9 @@ fn long_spatial_exponential() {
     assert!((likelihood - 5573.6896787039).abs() < 1e-8, "{likelihood}");
     agree(
         &tables,
-        "long exponential",
+        shape,
         &[
-            (cov, range, "Estimate", 0.63499546562),
+            (cov, rate, "Estimate", estimate),
             (cov, variance, "Estimate", 1.01553949796),
         ],
     );
@@ -1823,7 +1901,7 @@ fn long_spatial_exponential() {
         let (engine, tables) = run(&format!(
             "{paired}COMPUTE z = wave = 2002.\nCOMPUTE y = y * {scale:e}.\n\
              MIXED y BY wave WITH z /RANDOM=z | SUBJECT(id) \
-             /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+             /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS(pos) \
              /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=SEPRED(se) DFPRED(nu)."
         ));
         // The contrast is observed exactly. Only intercept uncertainty remains.
@@ -1843,7 +1921,7 @@ fn long_spatial_exponential() {
         assert!((ll - expected).abs() < 1e-7, "{ll} vs {expected}");
         let random = "z [subject = id] / Variance";
         for (row, column, expected) in [
-            (variance, "Estimate", 1.01553949796),
+            (variance.as_str(), "Estimate", 1.01553949796),
             (random, "Estimate", 4.0),
             (random, "Std. Error", 32.0_f64.sqrt()),
         ] {
@@ -1861,9 +1939,14 @@ fn long_spatial_exponential() {
     let r = crate::common::table(&tables, "Residual Covariance (R) Matrix");
     assert_eq!(r.rows.len(), 3);
     let v = cell(&tables, cov, variance, "Estimate").unwrap();
-    let range = cell(&tables, cov, range, "Estimate").unwrap();
+    let rate = cell(&tables, cov, rate, "Estimate").unwrap();
     let r12 = cell(&tables, &r.title, "[wave = 1]", "[wave = 2]").unwrap();
-    assert!((r12 - v * (-2.0 / range).exp()).abs() < 1e-12);
+    let correlation = if shape == "SP_POWER" {
+        rate.powi(2)
+    } else {
+        (-2.0 / rate).exp()
+    };
+    assert!((r12 - v * correlation).abs() < 1e-12);
 }
 
 /// Dense R check: whiten y and the intercept by Cholesky, profile out the variance
@@ -3893,7 +3976,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
     for structure in [
         "COVTYPE(HF)",
         "COVTYPE(UN)",
-        "COVTYPE(SP_POWER) SPCOORDS(id)",
+        "COVTYPE(SP_POWER) SPCOORDS(id x)",
         "COVTYPE(SP_EXPONENTIAL) SPCOORDS(id x)",
         "COVTYPE(SP_GAUSSIAN) SPCOORDS(id)",
         "KRONECKER(item) COVTYPE(UN_AR1)",
@@ -3916,7 +3999,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         );
         assert!(
             message.contains(
-                "ID, DIAG, VC, AR1, ARMA11, CS, CSR or SP_EXPONENTIAL with one SPCOORDS variable"
+                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable"
             ),
             "{message}"
         );

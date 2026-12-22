@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS, CSR and one-coordinate SP_EXPONENTIAL solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -3746,6 +3746,21 @@ impl Engine {
                 .expect("listed");
             &group_keys[at]
         };
+        // "site = 1, arm = 2": the values of `names` in the case at row position i
+        let level_label = |names: &[&String], i: usize| -> String {
+            names
+                .iter()
+                .map(|v| {
+                    let at = group_names
+                        .iter()
+                        .position(|g| g.eq_ignore_ascii_case(v))
+                        .expect("listed");
+                    let key = group_keys[at][rows[i]].as_ref().expect("valid");
+                    format!("{v} = {}", shown.value(&group_vars[at], key))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         // the residual block comes first; its size is known once REPEATED is read
         let mut warnings = Vec::new();
         let repeated = match &command.repeated {
@@ -3811,20 +3826,19 @@ impl Engine {
                 }
                 // Refuse before allocating per-level parameter pairs or spatial distances.
                 if !matches!(covtype, CovType::Id | CovType::Diag)
-                    && (!long::structured(covtype)
-                        || covtype == CovType::SpExp && coord_vars.len() != 1)
+                    && (!long::structured(covtype) || covtype.is_spatial() && coord_vars.len() != 1)
                     && let Some(big) = subjects.iter().map(Vec::len).max()
                     && big > LARGEST_GROUP
                 {
                     let (subject, types) = if glmm.is_some() {
                         (
                             "REPEATED_MEASURES",
-                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY or SP_EXPONENTIAL with one SPCOORDS field",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
                         )
                     } else {
                         (
                             "REPEATED",
-                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR or SP_EXPONENTIAL with one SPCOORDS variable",
+                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
                         )
                     };
                     return Err(Error(format!(
@@ -3933,6 +3947,23 @@ impl Engine {
                             }
                         }
                         block.spatial_start = spatial_start(block.covtype, &near, &all);
+                        if block.covtype == CovType::SpPow
+                            && matches!(block.spatial_start, 0.0 | 1.0)
+                            && subjects
+                                .iter()
+                                .any(|m| m.len() > LARGEST_GROUP && res_group[m[0]] == gl)
+                        {
+                            let group = if rep.grouping.is_empty() {
+                                String::new()
+                            } else {
+                                let names: Vec<_> = rep.grouping.iter().collect();
+                                format!(" for {}", level_label(&names, res_levels[gl][0]))
+                            };
+                            return Err(Error(format!(
+                                "MIXED: the SP_POWER starting correlation{group} rounds to {} and cannot be represented in the original coordinate units. Rescale the coordinates",
+                                block.spatial_start
+                            )));
+                        }
                     }
                     too_few_levels(&block, "REPEATED")?;
                     start += block.count;
@@ -3969,21 +4000,6 @@ impl Engine {
         };
         let residuals = blocks.len();
         let mut start: usize = blocks.iter().map(|b| b.count).sum();
-        // "site = 1, arm = 2": the values of `names` in the case at row position i
-        let level_label = |names: &[&String], i: usize| -> String {
-            names
-                .iter()
-                .map(|v| {
-                    let at = group_names
-                        .iter()
-                        .position(|g| g.eq_ignore_ascii_case(v))
-                        .expect("listed");
-                    let key = group_keys[at][rows[i]].as_ref().expect("valid");
-                    format!("{v} = {}", shown.value(&group_vars[at], key))
-                })
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         // a nominal target: its categories' random effects are subjects of their own (see
         // Multi::expand), so GROUPING by the target gives each category its own block
         let nominal = glmm.and_then(|g| g.multi.as_ref()).filter(|m| !m.ordinal);

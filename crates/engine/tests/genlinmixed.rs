@@ -507,7 +507,22 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY or SP_EXPONENTIAL with one SPCOORDS field"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field"),
+        "{error}"
+    );
+}
+
+#[test]
+fn long_spatial_power_reports_the_group_with_an_unrepresentable_start() {
+    let error = run_err(&format!(
+        "{}COMPUTE pos = t.
+         IF s = 1 pos = t * 1E20.
+         GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t GROUPING=s
+         COVARIANCE_TYPE=SP_POWER SPCOORDS=pos /FIELDS TARGET=y /FIXED EFFECTS=x.",
+        crate::mixed::LONG_SERIES
+    ));
+    assert!(
+        error.contains("GENLINMIXED: the SP_POWER starting correlation for s = 1 rounds to 1"),
         "{error}"
     );
 }
@@ -515,20 +530,25 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
 // Independent conditional Gaussian calculation in R. Whiten adjacent positions
 // within each subject and use QR with five penalty rows for the shared effects.
 #[test]
-fn long_spatial_exponential_grouped_weighted_predictions() {
+fn long_spatial_grouped_weighted_predictions() {
+    check_grouped_spatial("SP_EXPONENTIAL", 1e-170, 1e170);
+    check_grouped_spatial("SP_POWER", 1.0, 1.0);
+}
+
+fn check_grouped_spatial(shape: &str, small: f64, large: f64) {
     let (engine, tables) = run_engine(&format!(
         "{}COMPUTE site = 1 + (s <= 3).
          IF site = 1 y = 5 + 0.4*x + 1.6*(y - 5 - 0.4*x).
          COMPUTE one = 1.
          COMPUTE off = 0.1*x.
          COMPUTE w = 0.6 + MOD(t,7)/5.
-         COMPUTE pos = (t + MOD(t,3)/5)*1E170.
-         IF site = 1 pos = (t + MOD(t,3)/5)*1E-170.
+         COMPUTE pos = (t + MOD(t,3)/5)*{large:e}.
+         IF site = 1 pos = (t + MOD(t,3)/5)*{small:e}.
          COMPUTE wave = MOD(t*101, 2401).
          VARIABLE LEVEL wd (NOMINAL).
          SORT CASES BY wd (A) t (D) s (A).
          GENLINMIXED /DATA_STRUCTURE SUBJECTS=one*s REPEATED_MEASURES=wave GROUPING=site
-         COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=pos
+         COVARIANCE_TYPE={shape} SPCOORDS=pos
          /FIELDS TARGET=y OFFSET=off ANALYSIS_WEIGHT=w /FIXED EFFECTS=x
          /RANDOM EFFECTS=wd USE_INTERCEPT=FALSE SUBJECTS=one
          /BUILD_OPTIONS PCONVERGE=1E-10(RELATIVE) /SAVE PREDICTED_VALUES(pred) CONFIDENCE_INTERVALS(ci).",
@@ -569,11 +589,20 @@ fn long_spatial_exponential_grouped_weighted_predictions() {
         ],
     );
     let cov = "Estimates of Covariance Parameters";
+    // rho = exp(-1 / range), with the standard error on the rho scale.
+    let rate = |unit: f64, range: f64, se: f64| {
+        if shape == "SP_POWER" {
+            let rho = (-1.0 / range).exp();
+            (unit, rho, se * rho / range.powi(2))
+        } else {
+            (unit, range, se)
+        }
+    };
     for (row, (unit, estimate, se)) in [
         (1.0, 1.76725369989, 0.467476559),
-        (1e-170, 1.43020011371, 0.513799505),
+        rate(small, 1.43020011371, 0.513799505),
         (1.0, 0.66821824821, 0.027976022),
-        (1e170, 1.79612569590, 0.100002132),
+        rate(large, 1.79612569590, 0.100002132),
         (1.0, 0.34358461496, 0.243261154),
     ]
     .into_iter()
@@ -606,12 +635,17 @@ fn long_spatial_exponential_grouped_weighted_predictions() {
 // Iterate the log-link working response in R, profiling the conditional
 // Gaussian likelihood at each step with weights equal to the current means.
 #[test]
-fn long_spatial_exponential_poisson() {
+fn long_spatial_poisson() {
+    check_spatial_poisson("SP_EXPONENTIAL", 0.35103081481, 0.05028458138);
+    check_spatial_poisson("SP_POWER", 0.05791651205, 0.02363451822);
+}
+
+fn check_spatial_poisson(shape: &str, rate: f64, se: f64) {
     let tables = run(&format!(
         "{}COMPUTE n = TRUNC(y).
          COMPUTE pos = t + MOD(t,3)/5.
          GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t
-         COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=pos
+         COVARIANCE_TYPE={shape} SPCOORDS=pos
          /FIELDS TARGET=n /TARGET_OPTIONS DISTRIBUTION=POISSON /FIXED EFFECTS=x
          /BUILD_OPTIONS PCONVERGE=1E-10.",
         crate::mixed::LONG_SERIES
@@ -625,12 +659,8 @@ fn long_spatial_exponential_poisson() {
     );
     let cov = "Estimates of Covariance Parameters";
     close(nth(&tables, cov, 0, "Estimate"), 0.14589933853, "variance");
-    close(nth(&tables, cov, 1, "Estimate"), 0.35103081481, "range");
-    close(
-        nth(&tables, cov, 1, "Std. Error"),
-        0.05028458138,
-        "range SE",
-    );
+    close(nth(&tables, cov, 1, "Estimate"), rate, "rate");
+    close(nth(&tables, cov, 1, "Std. Error"), se, "rate SE");
     close(
         value(
             &tables,
