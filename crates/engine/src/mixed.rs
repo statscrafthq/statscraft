@@ -962,7 +962,14 @@ enum Inverse {
 }
 
 impl Inverse {
-    /// V^-1 v.
+    fn spatial(&self) -> Option<&low_rank::Spatial> {
+        match self {
+            Inverse::LowRank(lr) => lr.spatial.as_deref(),
+            Inverse::Dense(_) => None,
+        }
+    }
+
+    /// V^-1 v in the fit basis (innovations on long spatial subjects).
     fn solve(&self, v: &[f64]) -> Vec<f64> {
         match self {
             Inverse::Dense(vi) => mat_vec(vi, v),
@@ -1211,7 +1218,35 @@ impl Model {
         Some((vi, ld))
     }
 
-    /// R q over the cases of one group, q at the same places. R links only the cases of one
+    /// Residual in the same coordinates as the inverse, with the fitted intercept
+    /// either centered (objective) or back in response units (derivatives and output).
+    fn fit_residual(
+        &self,
+        vi: &Inverse,
+        cases: &[usize],
+        beta: &[f64],
+        centered: bool,
+    ) -> Vec<f64> {
+        if let Some(data) = vi.spatial() {
+            let mut b = beta.to_vec();
+            if !centered && self.y_shift != 0.0 {
+                b[0] -= self.y_shift;
+            }
+            return data
+                .y
+                .iter()
+                .zip(&data.x)
+                .map(|(y, x)| y - dot(x, &b))
+                .collect();
+        }
+        let shift = if centered { self.y_shift } else { 0.0 };
+        cases
+            .iter()
+            .map(|&i| (self.y[i] - shift - dot(&self.x[i], beta)) * self.root(i))
+            .collect()
+    }
+
+    /// R q over one group, taking q back from the fit basis. R links only the cases of one
     /// REPEATED subject (or the rows of one case of a multinomial target), so the sum runs over
     /// those alone, not over the whole group.
     fn residual_times(&self, th: &[f64], cases: &[usize], q: &[f64]) -> Vec<f64> {
@@ -1233,7 +1268,7 @@ impl Model {
                 let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
                 let block = long::Long::new(self, th, &members).expect("fitted residual block");
                 let v: Vec<f64> = places.iter().map(|&a| q[a]).collect();
-                for (&a, x) in places.iter().zip(block.times(What::Value, &v)) {
+                for (&a, x) in places.iter().zip(block.residual(&v)) {
                     out[a] = x;
                 }
             } else {
@@ -1420,18 +1455,24 @@ impl Model {
                 (Inverse::Dense(vi), ld)
             };
             logdet += ld + self.contrasts(th, cases, What::Value, None);
-            let xb: Matrix = cases
-                .iter()
-                .map(|&i| self.x[i].iter().map(|x| x * self.root(i)).collect())
-                .collect();
-            let yb: Vec<f64> = cases
-                .iter()
-                .map(|&i| (self.y[i] - self.y_shift) * self.root(i))
-                .collect();
-            let u = vi.solve_columns(&xb);
-            add_to(&mut a, &cross(&xb, &u));
+            let (xb, yb): (Matrix, Vec<f64>);
+            let (x, y) = if let Some(data) = vi.spatial() {
+                (&data.x, &data.y)
+            } else {
+                xb = cases
+                    .iter()
+                    .map(|&i| self.x[i].iter().map(|x| x * self.root(i)).collect())
+                    .collect();
+                yb = cases
+                    .iter()
+                    .map(|&i| (self.y[i] - self.y_shift) * self.root(i))
+                    .collect();
+                (&xb, &yb)
+            };
+            let u = vi.solve_columns(x);
+            add_to(&mut a, &cross(x, &u));
             for (j, cj) in c.iter_mut().enumerate() {
-                *cj += u.iter().zip(&yb).map(|(row, y)| row[j] * y).sum::<f64>();
+                *cj += u.iter().zip(y).map(|(row, y)| row[j] * y).sum::<f64>();
             }
             vis.push(vi);
             us.push(u);
@@ -1446,10 +1487,7 @@ impl Model {
         // the size of N and loses the digits that matter once the weights add up to millions
         let mut rvr = 0.0;
         for (cases, vi) in self.groups.iter().zip(&vis) {
-            let r: Vec<f64> = cases
-                .iter()
-                .map(|&i| (self.y[i] - self.y_shift - dot(&self.x[i], &beta)) * self.root(i))
-                .collect();
+            let r = self.fit_residual(vi, cases, &beta, true);
             rvr += dot(&r, &vi.solve(&r));
         }
         if self.y_shift != 0.0 && !beta.is_empty() {
@@ -1492,10 +1530,7 @@ impl Model {
         for (gi, cases) in self.groups.iter().enumerate() {
             let vi = &vis[gi];
             let u = &us[gi];
-            let r: Vec<f64> = cases
-                .iter()
-                .map(|&i| (self.y[i] - dot(&self.x[i], &out.beta)) * self.root(i))
-                .collect();
+            let r = self.fit_residual(vi, cases, &out.beta, false);
             let q = vi.solve(&r);
             // V^-1 V_s of a dense group; V_s itself in the Woodbury form
             let mut ws = Vec::new();
@@ -2087,11 +2122,28 @@ impl Model {
         let mut estimate = dot(lf, &e.beta);
         for g in touched {
             let cases = &self.groups[g];
-            let wg: Vec<f64> = cases
+            let mut wg: Vec<f64> = cases
                 .iter()
                 .map(|i| w.get(i).copied().unwrap_or(0.0))
                 .collect();
-            let v = e.vi[g].solve(&wg);
+            let vi = &e.vi[g];
+            if let Inverse::LowRank(low) = vi
+                && let Some(data) = vi.spatial()
+            {
+                wg = low.transform(&wg, 0.0);
+                let v = vi.solve(&wg);
+                let r = self.fit_residual(vi, cases, &e.beta, false);
+                estimate += dot(&v, &r);
+                for (a, &i) in cases.iter().enumerate() {
+                    w.insert(i, wg[a]);
+                    vw.insert(i, v[a]);
+                    for (uj, xj) in u.iter_mut().zip(&data.x[a]) {
+                        *uj += xj * v[a];
+                    }
+                }
+                continue;
+            }
+            let v = vi.solve(&wg);
             for (a, &i) in cases.iter().enumerate() {
                 vw.insert(i, v[a]);
                 let root = self.root(i);
@@ -5367,10 +5419,7 @@ impl Engine {
             let mut values: Vec<[f64; 7]> = vec![[f64::NAN; 7]; n];
             let mut empty = Vec::new();
             for (gi, cases) in model.groups.iter().enumerate() {
-                let r: Vec<f64> = cases
-                    .iter()
-                    .map(|&i| (model.y[i] - dot(&model.x[i], &e.beta)) * model.root(i))
-                    .collect();
+                let r = model.fit_residual(&e.vi[gi], cases, &e.beta, false);
                 let q = e.vi[gi].solve(&r);
                 // y - PRED = R V^-1 r, since Z G Z' = V - R; r and q are in the scale of the
                 // row's mean (sqrt of its copies), which the division below takes off

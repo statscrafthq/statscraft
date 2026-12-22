@@ -68,11 +68,15 @@ pub(super) struct LowRank {
     zvz: Matrix,
     /// I - H K.
     ihk: Matrix,
-    prediction: Option<Box<Prediction>>,
+    pub(super) spatial: Option<Box<Spatial>>,
     pub(super) logdet: f64,
 }
 
-struct Prediction {
+/// In groups with long spatial blocks, keep the design and centered response
+/// in the same innovation basis as Z, the inverse and the derivatives.
+pub(super) struct Spatial {
+    pub(super) x: Matrix,
+    pub(super) y: Vec<f64>,
     columns: HashMap<(usize, usize, usize), usize>,
     hex: std::cell::OnceCell<Matrix>,
 }
@@ -309,7 +313,6 @@ impl Model {
             // a long REPEATED subject alone, every RANDOM low rank: its structure as it is
             let inv = if places.len() > LARGEST_GROUP && self.repeated.is_some() {
                 let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
-                long_spatial |= self.residual_block(members[0]).covtype == CovType::SpExp;
                 let long = Long::new(self, th, &members)?;
                 // A random effect can distinguish observations at one position.
                 // Undo the temporary diagonal on each extra observation with a
@@ -351,7 +354,13 @@ impl Model {
             }
             let e = match &inv {
                 Solver::Dense(inv) => product(inv, &z),
-                Solver::Long(long) => columns(&z, |c| long.solve(c)),
+                Solver::Long(long) => {
+                    if long.spatial() {
+                        long_spatial = true;
+                        z = columns(&z, |c| long.innovations(c, 0.0));
+                    }
+                    columns(&z, |c| long.solve(c))
+                }
             };
             scatter(&mut k_mat, &cols, &cross(&z, &e));
             parts.push(Part {
@@ -398,7 +407,7 @@ impl Model {
                     .collect()
             })
             .collect();
-        Some(LowRank {
+        let mut lr = LowRank {
             low,
             parts,
             m: cases.len(),
@@ -407,14 +416,21 @@ impl Model {
             h,
             zvz,
             ihk,
-            prediction: (long_spatial && !at.is_empty()).then(|| {
-                Box::new(Prediction {
-                    columns: at,
-                    hex: std::cell::OnceCell::new(),
-                })
-            }),
+            spatial: None,
             logdet,
-        })
+        };
+        if long_spatial {
+            // REPEATED takes only unit frequency weights.
+            let x = cases.iter().map(|&i| self.x[i].clone()).collect();
+            let y: Vec<_> = cases.iter().map(|&i| self.y[i]).collect();
+            lr.spatial = Some(Box::new(Spatial {
+                x: columns(&x, |c| lr.transform(c, 0.0)),
+                y: lr.transform(&y, self.y_shift),
+                columns: at,
+                hex: std::cell::OnceCell::new(),
+            }));
+        }
+        Some(lr)
     }
 
     /// V_s (what = D1(s)) or V_st (D2(s, t)) of a set of cases in the form of `lr`.
@@ -477,6 +493,21 @@ impl Model {
 }
 
 impl LowRank {
+    pub(super) fn transform(&self, v: &[f64], shift: f64) -> Vec<f64> {
+        let mut out: Vec<_> = v.iter().map(|x| x - shift).collect();
+        for part in &self.parts {
+            if let Solver::Long(long) = &part.inv
+                && long.spatial()
+            {
+                let local: Vec<_> = part.at.iter().map(|&a| v[a]).collect();
+                for (&a, value) in part.at.iter().zip(long.innovations(&local, shift)) {
+                    out[a] = value;
+                }
+            }
+        }
+        out
+    }
+
     /// For SAVE on a long exponential series, avoid another subject solve per case.
     /// H = G - G Z' V^-1 Z G and H E' X = G Z' V^-1 X, also at shifted parameters.
     pub(super) fn case_variance(
@@ -486,16 +517,14 @@ impl LowRank {
         lr: &super::RandomRow,
         c: &Matrix,
     ) -> Option<f64> {
-        let prediction = self.prediction.as_ref()?;
+        let prediction = self.spatial.as_ref()?;
         let hex = prediction.hex.get_or_init(|| {
-            let cases = &model.groups[model.group_of[i]];
             let mut ex = vec![vec![0.0; model.p]; self.q];
             for part in &self.parts {
                 for (&a, row) in part.at.iter().zip(&part.e) {
-                    let case = cases[a];
                     for (&j, e) in part.cols.iter().zip(row) {
-                        for (sum, x) in ex[j].iter_mut().zip(&model.x[case]) {
-                            *sum += e * model.root(case) * x;
+                        for (sum, x) in ex[j].iter_mut().zip(&prediction.x[a]) {
+                            *sum += e * x;
                         }
                     }
                 }

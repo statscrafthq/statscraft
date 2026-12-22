@@ -608,10 +608,7 @@ impl Glmm<'_> {
 
 /// V^-1 (v - X b) over one group of the working model.
 fn v_inv_residual(model: &Model, e: &Eval, gi: usize) -> Vec<f64> {
-    let r: Vec<f64> = model.groups[gi]
-        .iter()
-        .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
-        .collect();
+    let r = model.fit_residual(&e.vi[gi], &model.groups[gi], &e.beta, false);
     e.vi[gi].solve(&r)
 }
 
@@ -709,17 +706,15 @@ pub(super) fn robust(
     let p = model.p;
     let mut sums = vec![vec![0.0; p]; set_of.len()];
     for (gi, cases) in model.groups.iter().enumerate() {
-        let r: Vec<f64> = cases
-            .iter()
-            .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
-            .collect();
-        let q = e.vi[gi].solve(&r);
+        let q = v_inv_residual(model, e, gi);
+        let spatial = e.vi[gi].spatial();
         let s: Vec<f64> = (0..p)
             .map(|j| {
                 cases
                     .iter()
+                    .enumerate()
                     .zip(&q)
-                    .map(|(&i, qi)| model.x[i][j] * qi)
+                    .map(|((a, &i), qi)| spatial.map_or(model.x[i][j], |data| data.x[a][j]) * qi)
                     .sum()
             })
             .collect();
@@ -1251,11 +1246,7 @@ impl Glmm<'_> {
         // per case: mu, eta, se(eta), df, Pearson residual
         let mut at: Vec<Option<[f64; 5]>> = vec![None; cases];
         for (gi, group) in model.groups.iter().enumerate() {
-            let r: Vec<f64> = group
-                .iter()
-                .map(|&i| model.y[i] - dot(&model.x[i], &e.beta))
-                .collect();
-            let q = e.vi[gi].solve(&r);
+            let q = v_inv_residual(model, e, gi);
             // (R V^-1 r)_i: the working target less it is x b + z u, since Z G Z' = V - R
             let rq = model.residual_times(th, group, &q);
             for (&i, rv) in group.iter().zip(&rq) {

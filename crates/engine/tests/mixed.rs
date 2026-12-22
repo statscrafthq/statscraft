@@ -1720,6 +1720,63 @@ fn spatial_waves(scale: f64, n: i32) -> String {
     data + "END DATA.\n"
 }
 
+// R used (diff(y) - expm1(-gap/r)*y_previous) / sqrt(-expm1(-2*gap/r))
+// for each conditional observation, profiling the intercept and variance.
+#[test]
+fn long_spatial_exponential_near_positions() {
+    let data = spatial_waves(1.0, 2001);
+    for (gap, equal, close) in [
+        (1e-18_f64, 5532.948272955044, 5533.26200414032),
+        (1e-24, 5519.132762397079, 5519.446497116679),
+        (1e-12, 5546.763783513005, 5547.07751457792),
+    ] {
+        for (change, expected) in [(0.0, equal), (gap.sqrt(), close)] {
+            for order in ["A", "D"] {
+                let second = (1.0_f64 / 3.0).sin() + 2.0_f64.cos() + change;
+                let (engine, tables) = run(&format!(
+                    "{data}IF wave = 1 pos = 0.\nIF wave = 2 pos = {gap:e}.\n\
+                     IF wave = 2 y = {second:e}.\nSORT CASES BY wave ({order}).\n\
+                     MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) \
+                     /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=PRED(pred)."
+                ));
+                let ll = cell(
+                    &tables,
+                    "Information Criteria",
+                    "-2 Restricted Log Likelihood",
+                    "Value",
+                )
+                .unwrap();
+                assert!(
+                    (ll - expected).abs() < 1e-8,
+                    "{gap:e} {change:e} {order}: {ll} vs {expected}"
+                );
+                // Finite differences of the two-parameter REML objective in R.
+                let (range, se, intercept) = if change == 0.0 {
+                    (0.637688, 0.04372356, 0.001270722)
+                } else {
+                    (0.63729895, 0.04371654, 0.001270237)
+                };
+                let cov = "Estimates of Covariance Parameters";
+                let row = "Repeated Measures / SP_EXPONENTIAL range";
+                agree(
+                    &tables,
+                    "near positions",
+                    &[(cov, row, "Estimate", range), (cov, row, "Std. Error", se)],
+                );
+                let pred = crate::common::saved(&engine, "pred");
+                for value in pred {
+                    assert!((value.unwrap() - intercept).abs() < 1e-8, "{value:?}");
+                }
+                assert!(
+                    !engine.warnings().iter().any(|w| w.starts_with("MIXED")),
+                    "{:?}",
+                    engine.warnings()
+                );
+            }
+        }
+    }
+}
+
 // R profiled the intercept and variance out of the successive conditional
 // Gaussian densities, including the intercept information in the REML objective.
 #[test]

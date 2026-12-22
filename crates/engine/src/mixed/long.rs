@@ -14,7 +14,9 @@
 //!   out of pivot products. S^-1 = T N^-1 / sigma^2 and log |S| = m log(sigma^2) + log |N|
 //!   - log |T|, each by tridiagonal elimination in O(m).
 //! - SP_EXPONENTIAL on a line: the same Markov structure as AR1 with phi = exp(-gap / range).
-//!   Each innovation after the first has unit-scale variance (1 - phi)(1 + phi).
+//!   W subtracts the prediction from the previous distinct position and divides by the
+//!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
+//!   of the normal equations. The determinant and traces remain in the original basis.
 //!
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
@@ -41,18 +43,60 @@ fn coordinate_order(coords: &[Vec<f64>], cases: &[usize]) -> Vec<usize> {
     order
 }
 
+// Keep phi's derivatives divided by the innovation variance. The ratios
+// have finite limits even when the correlation rounds to one.
+struct Transition {
+    phi: f64,
+    root: f64,
+    first: f64,
+    second: f64,
+}
+
 fn transitions<'a>(
     th: &[f64],
     order: &[usize],
     at: impl Fn(usize) -> &'a [f64],
     unit: f64,
-) -> Vec<Dual> {
-    let rate = seeded(th, Some(1), Some(1))(1).recip();
+) -> Vec<Option<Transition>> {
+    let r = th[1];
     order
         .windows(2)
         .map(|w| {
-            let gap = distance(at(w[0]), at(w[1]), unit);
-            Dual::constant(-gap).mul(rate).exp()
+            let (a, b) = (at(w[0]), at(w[1]));
+            if a == b {
+                return None;
+            }
+            let gap = distance(a, b, unit);
+            let t = if gap < f64::MIN_POSITIVE {
+                // A tiny scaled gap can become normal again after division by r.
+                let Scaled(d, e) = Scaled::new(unit).divide(b[0] - a[0]);
+                Scaled::new(r).divide(d).value(e)
+            } else {
+                gap / r
+            };
+            let phi = (-t).exp();
+            let q = -(-2.0 * t).exp_m1();
+            let (root, ratio) = if t < f64::MIN_POSITIVE {
+                // The gap in working units can underflow before its square root does.
+                (
+                    std::f64::consts::SQRT_2 * (b[0] - a[0]).sqrt() / unit.sqrt() / r.sqrt(),
+                    0.5,
+                )
+            } else {
+                (q.sqrt(), t / q)
+            };
+            let (first, second) = if phi == 0.0 {
+                (0.0, 0.0)
+            } else {
+                let first = phi * ratio / r;
+                (first, first * (t - 2.0) / r)
+            };
+            Some(Transition {
+                phi,
+                root,
+                first,
+                second,
+            })
         })
         .collect()
 }
@@ -212,7 +256,7 @@ pub(super) struct Long {
     root_g: Vec<f64>,
     gaps: Vec<usize>,
     /// Successive spatial correlations and their first and second range derivatives.
-    transitions: Vec<Dual>,
+    transitions: Vec<Option<Transition>>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
     start: usize,
@@ -268,7 +312,7 @@ impl Long {
         self.transitions
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.v == 1.0)
+            .filter(|(_, p)| p.is_none())
             .map(|(i, _)| (self.order[i + 1], 1.0 / self.root_g[i + 1], self.th[0]))
     }
 
@@ -436,15 +480,12 @@ impl Long {
                     ab: -m * v.a * v.b / v.v / v.v,
                 };
                 if self.covtype == CovType::SpExp {
-                    let one = Dual::constant(1.0);
-                    return self
-                        .transitions
-                        .iter()
-                        .filter(|p| p.v != 1.0)
-                        .fold(scale, |acc, p| {
-                            let phi = th(1).chain(p.v, p.a, p.ab);
-                            acc + (one - phi).mul(one + phi).ln()
-                        });
+                    return self.transitions.iter().flatten().fold(scale, |acc, p| {
+                        let slope = -2.0 * p.phi * p.first;
+                        let curvature =
+                            -2.0 * (p.phi * p.second + (1.0 + p.phi * p.phi) * p.first * p.first);
+                        acc + th(1).chain(2.0 * p.root.ln(), slope, curvature)
+                    });
                 }
                 let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
                 scale + sum(pivots(&nd, &no)) - sum(pivots(&td, &to))
@@ -494,31 +535,63 @@ impl Long {
         out
     }
 
-    /// B^-1 v, v in the caller's order of cases.
+    pub(super) fn spatial(&self) -> bool {
+        self.covtype == CovType::SpExp
+    }
+
+    /// W (v - shift) in case order. Difference before centering or fitting
+    /// so a small contrast survives even when the overall level is large.
+    pub(super) fn innovations(&self, v: &[f64], shift: f64) -> Vec<f64> {
+        let mut out = vec![0.0; v.len()];
+        let mut prev = 0;
+        out[self.order[0]] = self.root_g[0] * (v[self.order[0]] - shift);
+        for (i, step) in self.transitions.iter().enumerate() {
+            let (a, b) = (self.order[prev], self.order[i + 1]);
+            let (ra, rb) = (self.root_g[prev], self.root_g[i + 1]);
+            let prior = ra * (v[a] - shift);
+            let diff = rb.mul_add(v[b] - v[a], (rb - ra) * (v[a] - shift));
+            if let Some(p) = step {
+                // Near one, use (1 - phi) / root = root / (1 + phi).
+                // Below half, direct prediction preserves a weak correlation.
+                out[b] = if p.phi > 0.5 {
+                    diff / p.root + (p.root / (1.0 + p.phi)) * prior
+                } else {
+                    (-p.phi).mul_add(prior, rb * (v[b] - shift)) / p.root
+                };
+                prev = i + 1;
+            } else {
+                out[b] = diff;
+            }
+        }
+        out
+    }
+
+    /// R W' v in original case units. Tied measurements share one residual.
+    pub(super) fn residual(&self, v: &[f64]) -> Vec<f64> {
+        if !self.spatial() {
+            return self.times(What::Value, v);
+        }
+        let mut out = vec![0.0; v.len()];
+        let mut y = self.th[0] * v[self.order[0]];
+        out[self.order[0]] = y / self.root_g[0];
+        for (i, step) in self.transitions.iter().enumerate() {
+            let a = self.order[i + 1];
+            if let Some(p) = step {
+                y = p.phi.mul_add(y, p.root * (self.th[0] * v[a]));
+            }
+            out[a] = y / self.root_g[i + 1];
+        }
+        out
+    }
+
+    /// B^-1 v in the fit basis. For spatial blocks W B W' is diagonal,
+    /// including the temporary contrasts at duplicate positions.
     pub(super) fn solve(&self, v: &[f64]) -> Vec<f64> {
+        if self.spatial() {
+            return v.iter().map(|x| x / self.th[0]).collect();
+        }
         self.weighted(v, true, |w| match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
-            CovType::SpExp => {
-                // Apply the innovation differences, inverse variances and transpose.
-                let variance = Scaled::new(self.th[0]);
-                let mut out = vec![Scaled::new(0.0); w.len()];
-                let mut at = 0;
-                let mut previous = w[0];
-                for (i, p) in self.transitions.iter().enumerate() {
-                    if p.v == 1.0 {
-                        let difference = w[i + 1] - w[at];
-                        out[i + 1] = variance.divide(difference);
-                        out[at] = out[at].plus(variance.divide(-difference));
-                        continue;
-                    }
-                    let next = (-p.v).mul_add(w[at], w[i + 1]) / ((1.0 - p.v) * (1.0 + p.v));
-                    out[at] = out[at].plus(variance.divide((-p.v).mul_add(next, previous)));
-                    at = i + 1;
-                    previous = next;
-                }
-                out[at] = out[at].plus(variance.divide(previous));
-                out
-            }
             _ => {
                 let variance = Scaled::new(self.th[0]);
                 let inner = tri_solve(&self.n[1], &self.n_piv, w);
@@ -535,7 +608,59 @@ impl Long {
         let Some((s, t)) = self.local(what) else {
             return vec![0.0; v.len()];
         };
+        if self.spatial() {
+            return self.spatial_times(v, s, t);
+        }
         self.weighted(v, false, |w| self.s_times(w, s, t))
+    }
+
+    // Differentiate W S W' holding W fixed at the evaluation point. For
+    // delta = (perturbed phi - phi) / root^2 the diagonal is 1 - 2 phi delta.
+    // Entry i < j is left_i times the intervening correlations times right_j.
+    fn spatial_times(&self, v: &[f64], s: Option<usize>, t: Option<usize>) -> Vec<f64> {
+        let mut out = vec![0.0; v.len()];
+        let th = seeded(&self.th, s, t);
+        let extract = |x: Dual| {
+            let y = th(0).mul(x);
+            match (s, t) {
+                (_, Some(_)) => y.ab,
+                (Some(_), _) => y.a,
+                _ => y.v,
+            }
+        };
+        let terms = |p: &Transition| {
+            let delta = th(1).chain(0.0, p.first, p.second);
+            let right = Dual::constant(p.root).mul(delta);
+            let left = Dual::constant(p.root) - Dual::constant(p.phi).mul(right);
+            let corr = Dual::constant(p.phi) + Dual::constant(p.root).mul(right);
+            (
+                left,
+                right,
+                corr,
+                Dual::constant(1.0) - Dual::constant(2.0 * p.phi).mul(delta),
+            )
+        };
+        let head = self.order[0];
+        let mut sum = Dual::constant(v[head]);
+        out[head] = extract(sum);
+        for (step, &a) in self.transitions.iter().zip(&self.order[1..]) {
+            if let Some(p) = step {
+                let (left, right, corr, diag) = terms(p);
+                let x = Dual::constant(v[a]);
+                out[a] = extract(diag.mul(x) + right.mul(sum));
+                sum = left.mul(x) + corr.mul(sum);
+            }
+        }
+        sum = Dual::constant(0.0);
+        for (step, &a) in self.transitions.iter().zip(&self.order[1..]).rev() {
+            if let Some(p) = step {
+                let (left, right, corr, _) = terms(p);
+                out[a] += extract(left.mul(sum));
+                sum = right.mul(Dual::constant(v[a])) + corr.mul(sum);
+            }
+        }
+        out[head] += extract(sum);
+        out
     }
 
     fn s_times(&self, w: &[f64], s: Option<usize>, t: Option<usize>) -> Vec<Scaled> {
@@ -556,32 +681,6 @@ impl Long {
                 let low = scaled_sum(w.iter().copied().chain([-sum]));
                 let factor = if t.is_none() { variance } else { unit };
                 w.iter().map(|x| factor.times((sum - x) + low)).collect()
-            }
-            (CovType::SpExp, _, _) => {
-                // Sweep contributions from the left and right, counting the diagonal once.
-                let mut out: Vec<_> = w.iter().copied().map(Dual::constant).collect();
-                for (i, p) in self.transitions.iter().enumerate() {
-                    out[i + 1] = out[i + 1] + p.mul(out[i]);
-                }
-                let mut tail = Dual::constant(0.0);
-                for (i, p) in self.transitions.iter().enumerate().rev() {
-                    tail = p.mul(Dual::constant(w[i + 1]) + tail);
-                    out[i] = out[i] + tail;
-                }
-                let factor = if s == Some(0) || t == Some(0) {
-                    unit
-                } else {
-                    variance
-                };
-                out.into_iter()
-                    .map(|d| {
-                        factor.times(match (s, t) {
-                            (Some(1), Some(1)) => d.ab,
-                            (Some(1), _) | (_, Some(1)) => d.a,
-                            _ => d.v,
-                        })
-                    })
-                    .collect()
             }
             (_, None, _) | (_, Some(0), None) => {
                 let factor = if s.is_none() { variance } else { unit };
@@ -636,8 +735,8 @@ impl Long {
                 -2.0 * self
                     .transitions
                     .iter()
-                    .filter(|p| p.v != 1.0)
-                    .map(|p| p.v * p.ab / ((1.0 - p.v) * (1.0 + p.v)))
+                    .flatten()
+                    .map(|p| p.phi * p.second)
                     .sum::<f64>()
             }
             CovType::Ar1 => {
@@ -1017,6 +1116,32 @@ mod tests {
     }
 
     #[test]
+    fn exponential_distinct_gap_below_correlation_precision() {
+        // At these gaps the first-order expansion 1 - phi = gap / range
+        // is exact to working precision, including after a change of units.
+        for (gap, unit) in [(1e-24_f64, 1.0_f64), (1e-200, 1e200)] {
+            let coords = [vec![0.0], vec![gap]];
+            let mut b = unit_weight_block(CovType::SpExp, vec![3.0, 2.0], 2);
+            b.transitions = transitions(&b.th, &b.order, |i| &coords[i], unit);
+            let b = b.factor().unwrap();
+            assert_eq!(b.ties().count(), 0);
+            let h = gap.sqrt() / unit.sqrt();
+            relative(b.logdet, 9.0_f64.ln() + gap.ln() - unit.ln());
+            relative(b.innovations(&[2.0, 2.0], 0.0)[1], h);
+            relative(b.innovations(&[0.0, h], 1.0)[1], 1.0);
+            let (d, dd) = (What::D1(1), What::D2(1, 1));
+            relative(b.trace(d), -0.5);
+            relative(b.trace(dd), 0.5);
+            relative(b.trace2(d, d), 0.25);
+            for (what, sign) in [(d, 1.0), (dd, -1.0)] {
+                let v = b.times(what, &[0.0, 1.0]);
+                relative(v[0], sign * 0.75 * h);
+                relative(v[1], -sign * 1.5);
+            }
+        }
+    }
+
+    #[test]
     fn exponential_matches_dense_products_and_traces_in_input_order() {
         use crate::mixed::{cholesky_inverse, product, trace_product};
         let pos: [f64; 6] = [2.4, -0.5, 0.0, 8.5, -1.0, 2.35];
@@ -1054,12 +1179,29 @@ mod tests {
         let (inv, ld) = cholesky_inverse(&dense(What::Value)).unwrap();
         let check = |a: f64, b: f64| assert!((a - b).abs() < 1e-10, "{a} vs {b}");
         check(block.logdet, ld);
-        for (a, b) in block.solve(&x).into_iter().zip(times(&inv, &x)) {
+        // W in case order, formed independently to take the solve back to
+        // the input basis and put the dense derivatives into the fit basis.
+        let mut w = vec![vec![0.0; x.len()]; x.len()];
+        w[4][4] = roots[4];
+        for pair in [4, 1, 2, 5, 0, 3].windows(2) {
+            let (i, j) = (pair[0], pair[1]);
+            let phi = ((pos[i] - pos[j]) / r).exp();
+            let root = (1.0 - phi * phi).sqrt();
+            w[j][i] = -phi * roots[i] / root;
+            w[j][j] = roots[j] / root;
+        }
+        let wt = crate::matrix::transpose(&w);
+        let q = block.solve(&block.innovations(&x, 0.0));
+        for (a, b) in times(&wt, &q).into_iter().zip(times(&inv, &x)) {
+            check(a, b);
+        }
+        for (a, b) in block.residual(&q).into_iter().zip(x) {
             check(a, b);
         }
         let compare = |what| {
             let d = dense(what);
-            for (a, b) in block.times(what, &x).into_iter().zip(times(&d, &x)) {
+            let wd = product(&product(&w, &d), &wt);
+            for (a, b) in block.times(what, &x).into_iter().zip(times(&wd, &x)) {
                 check(a, b);
             }
             if !matches!(what, What::Value) {
