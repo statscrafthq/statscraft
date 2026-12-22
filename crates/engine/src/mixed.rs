@@ -134,6 +134,8 @@ struct Block {
     d2: Vec<Vec<bool>>,
     /// The start of the rate parameter of a spatial structure (see `spatial_start`).
     spatial_start: f64,
+    /// Coordinate units per working unit of distance and range in this residual group.
+    range_unit: f64,
     /// The levels of the second factor of a Kronecker structure (1 for any other): level
     /// l1 * second + l2 pairs level l1 of the first factor with level l2 of the second.
     second: usize,
@@ -273,7 +275,12 @@ impl Num for Dual {
     }
     fn exp(self) -> Dual {
         let e = self.v.exp();
-        self.chain(e, e, e)
+        // A remote pair can overflow d/r or its square while its correlation vanishes.
+        if e == 0.0 {
+            Dual::constant(0.0)
+        } else {
+            self.chain(e, e, e)
+        }
     }
     fn ln(self) -> Dual {
         let v = self.v;
@@ -342,6 +349,7 @@ impl Block {
             count,
             d2: Vec::new(),
             spatial_start: 1.0,
+            range_unit: 1.0,
             second,
         };
         // probe the pairs at an ordinary point inside the parameter space, so that a mixed
@@ -558,8 +566,9 @@ impl Block {
         th(0).mul(corr)
     }
 
-    /// Entry of a spatial structure at distance `d`, or of its derivative.
-    fn value_at(&self, th: &[f64], d: f64, what: What) -> f64 {
+    /// Entry of a spatial structure or its derivative in the fitted range units.
+    fn value_at(&self, th: &[f64], a: &[f64], b: &[f64], what: What) -> f64 {
+        let d = distance(a, b, self.range_unit);
         let th = &th[self.start..self.start + self.count];
         match what {
             What::Value => self.spatial(|k| th[k], d),
@@ -812,13 +821,22 @@ fn spatial_start(t: CovType, near: &[f64], all: &[f64]) -> f64 {
     }
 }
 
-/// The Euclidean distance between two points.
-fn distance(a: &[f64], b: &[f64]) -> f64 {
-    a.iter()
-        .zip(b)
-        .map(|(x, y)| (x - y).powi(2))
-        .sum::<f64>()
-        .sqrt()
+/// Subtract before changing units so a large common offset cannot erase a small gap.
+fn distance(a: &[f64], b: &[f64], unit: f64) -> f64 {
+    let gaps = a.iter().zip(b).map(|(x, y)| {
+        let d = x - y;
+        if d.is_finite() {
+            d / unit
+        } else {
+            x / unit - y / unit
+        }
+    });
+    let squared = gaps.clone().map(|d| d * d).sum::<f64>();
+    if squared.is_normal() {
+        squared.sqrt()
+    } else {
+        gaps.fold(0.0, f64::hypot)
+    }
 }
 
 fn one_level(t: CovType, on: &str) -> String {
@@ -1260,7 +1278,7 @@ impl Model {
         };
         at.map_or(0.0, |(i, j)| {
             let v = if residual.covtype.is_spatial() {
-                residual.value_at(th, distance(&self.coords[a], &self.coords[c]), what)
+                residual.value_at(th, &self.coords[a], &self.coords[c], what)
             } else {
                 residual.value(th, i, j, what)
             };
@@ -3781,7 +3799,7 @@ impl Engine {
                                 let to: Vec<f64> = members
                                     .iter()
                                     .filter(|&&c| c != a)
-                                    .map(|&c| distance(&coords[a], &coords[c]))
+                                    .map(|&c| distance(&coords[a], &coords[c], 1.0))
                                     .filter(|d| *d > 0.0)
                                     .collect();
                                 // 1 - rho ln d is 1 at d = 1 and above 1 closer: distinct points
@@ -3810,7 +3828,30 @@ impl Engine {
                                     )));
                                 }
                                 near.extend(to.iter().copied().reduce(f64::min));
-                                all.extend(to);
+                                if matches!(block.covtype, CovType::SpLin | CovType::SpLinl) {
+                                    all.extend(to);
+                                }
+                            }
+                        }
+                        if matches!(block.covtype, CovType::SpExp | CovType::SpGau | CovType::SpSph)
+                            && let Some(size) = near.iter().copied().reduce(f64::max)
+                            // Leave headroom for the cubic reciprocal in the second derivative.
+                            && !size.powi(4).is_normal()
+                        {
+                            let unit =
+                                crate::matrix_functions::unit_scale(size.min(f64::MAX)).recip();
+                            block.range_unit = unit;
+                            near.clear();
+                            for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
+                                for &a in members {
+                                    near.extend(
+                                        members
+                                            .iter()
+                                            .map(|&c| distance(&coords[a], &coords[c], unit))
+                                            .filter(|&d| d > 0.0)
+                                            .reduce(f64::min),
+                                    );
+                                }
                             }
                         }
                         block.spatial_start = spatial_start(block.covtype, &near, &all);
@@ -4500,6 +4541,21 @@ impl Engine {
                 l
             }
         };
+        let mut units = vec![1.0; np];
+        for b in &model.blocks[..model.residuals] {
+            if b.range_unit != 1.0 {
+                units[b.start + 1] = b.range_unit;
+            }
+        }
+        let mut range_loss = false;
+        let mut reported = |result: f64, unit: f64| {
+            if unit != 1.0 && (result == 0.0 || result.is_infinite()) {
+                range_loss = true;
+                Cell::Empty
+            } else {
+                number(Some(result))
+            }
+        };
         // Iteration History: every n-th iteration from the start, and the last
         if let Some(every) = command.print.history {
             let mut columns = plain(&["Iteration", "Update Type", "Number of Step-halvings"]);
@@ -4539,7 +4595,7 @@ impl Engine {
                         Cell::Number(h.halvings as f64),
                         Cell::Number(h.f),
                     ];
-                    row.extend(h.th.iter().copied().map(Cell::Number));
+                    row.extend(h.th.iter().zip(&units).map(|(&v, &u)| reported(v * u, u)));
                     row.extend(h.beta.iter().enumerate().map(|(i, &v)| {
                         Cell::Number(if map.is_some() {
                             dot(&parameter(i), &h.beta)
@@ -5000,6 +5056,7 @@ impl Engine {
             for i in 0..block.count {
                 let s = block.start + i;
                 let est = fitted.th[s];
+                let unit = units[s];
                 let first = i == 0 || groups[i] != groups[i - 1];
                 let name = if command.repeated.is_none() && s == 0 {
                     String::new()
@@ -5013,7 +5070,7 @@ impl Engine {
                         String::new()
                     }),
                     text(name.clone()),
-                    number(Some(est)),
+                    reported(est * unit, unit),
                 ];
                 if fitted.at_bound[s] {
                     let what = if name.is_empty() {
@@ -5030,6 +5087,11 @@ impl Engine {
                         .map_or(f64::NAN, |m| m[s][s].sqrt());
                     let wald = est / se;
                     let (lo, hi) = match kinds[i] {
+                        Kind::Positive if unit != 1.0 => {
+                            let w = z * se / est;
+                            let center = est.ln() + unit.ln();
+                            ((center - w).exp(), (center + w).exp())
+                        }
                         Kind::Variance | Kind::Positive => {
                             let w = z * se / est;
                             (est * (-w).exp(), est * w.exp())
@@ -5048,11 +5110,11 @@ impl Engine {
                         Kind::General => (est - z * se, est + z * se),
                     };
                     row.extend([
-                        number(Some(se)),
+                        reported(se * unit, unit),
                         number(Some(wald)),
                         number(Some(normal_p(wald))),
-                        number(Some(lo)),
-                        number(Some(hi)),
+                        reported(lo, unit),
+                        reported(hi, unit),
                     ]);
                 }
                 cov_rows.push(row);
@@ -5063,6 +5125,9 @@ impl Engine {
         }
         for (k, groups) in random_groups.iter().enumerate() {
             push_block(&model.blocks[k + model.residuals], groups.clone());
+        }
+        if range_loss {
+            warnings.push("MIXED: spatial range results outside the numeric range are left blank in the original coordinate units".into());
         }
         if !bound_names.is_empty() {
             let (one, verb) = if bound_names.len() == 1 {
@@ -5197,8 +5262,12 @@ impl Engine {
                         let own: Vec<String> =
                             first.iter().map(|&i| names[level_of[i]].clone()).collect();
                         let at = |i: usize, j: usize| {
-                            let d = distance(&model.coords[first[i]], &model.coords[first[j]]);
-                            Cell::Number(block.value_at(&fitted.th, d, What::Value))
+                            Cell::Number(block.value_at(
+                                &fitted.th,
+                                &model.coords[first[i]],
+                                &model.coords[first[j]],
+                                What::Value,
+                            ))
                         };
                         tables.push(matrix_table(
                             "Residual Covariance (R) Matrix",

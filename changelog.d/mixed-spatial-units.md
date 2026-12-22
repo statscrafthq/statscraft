@@ -1,0 +1,1 @@
+* [MIXED](docs/commands/mixed.md) and [GENLINMIXED](docs/commands/genlinmixed.md) now fit exponential, Gaussian and spherical correlations with very large or very small coordinate gaps and report ranges and confidence intervals in the original units.

@@ -811,6 +811,43 @@ fn grouped_residual_structures_of_a_normal_target() {
             grouping()
         ));
         grouped_agrees(&tables, &theta, &fixed, m2);
+        if structure.starts_with("SP_EXPONENTIAL") {
+            // Same dense REML oracle, with independent units and a constant axis per subject.
+            let scaled = run(&format!(
+                "{}COMPUTE pos = t * 1E-170.\nIF site = 2 pos = t * 1E170.\n\
+                 COMPUTE origin = person * 1E280.\n\
+                 GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=visit GROUPING=site\n\
+                 COVARIANCE_TYPE=SP_EXPONENTIAL SPCOORDS=pos origin /FIELDS TARGET=y\n\
+                 /FIXED EFFECTS=arm dose /BUILD_OPTIONS PCONVERGE=1E-10(RELATIVE).",
+                grouping()
+            ));
+            let cov = "Estimates of Covariance Parameters";
+            let mut expected = theta.clone();
+            for (row, unit) in [(1, 1e-170), (3, 1e170)] {
+                for col in [
+                    "Estimate",
+                    "Std. Error",
+                    "Lower Bound",
+                    "Upper Bound",
+                    "Wald Z",
+                    "Sig.",
+                ] {
+                    let factor = if matches!(col, "Wald Z" | "Sig.") {
+                        1.0
+                    } else {
+                        unit
+                    };
+                    close(
+                        nth(&scaled, cov, row, col) / factor,
+                        nth(&tables, cov, row, col),
+                        col,
+                    );
+                }
+                expected[row].0 *= unit;
+                expected[row].1 *= unit;
+            }
+            grouped_agrees(&scaled, &expected, &fixed, m2);
+        }
         // each site's block is labelled with its site, and Model Dimension has a row for each
         let cov = table(&tables, "Estimates of Covariance Parameters");
         let label = |row: usize| match &cov.rows[row][0] {

@@ -1708,6 +1708,196 @@ fn spatial_structures_agree_with_the_black_box_fits() {
     }
 }
 
+fn spatial_waves(scale: f64) -> String {
+    let mut data = String::from("DATA LIST LIST /id wave pos b y.\nBEGIN DATA\n");
+    for i in 1..=40 {
+        let x = f64::from(i);
+        let a = (x + f64::from(i % 3) / 5.0) * scale;
+        let b = 0.75 * a;
+        let y = (x / 3.0).sin() + (2.0 * x).cos();
+        data.push_str(&format!("1 {i} {a:e} {b:e} {y:e}\n"));
+    }
+    data + "END DATA.\n"
+}
+
+/// Dense R check: whiten y and the intercept by Cholesky, profile out the variance
+/// and minimize over range. Differentiate the two-parameter objective numerically.
+#[test]
+fn spatial_range_units() {
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    let covb = "Covariance Matrix for Estimates of Fixed Effects";
+    let r = "Residual Covariance (R) Matrix";
+    for (shape, likelihood, variance, beta, c, r12, range, se, start) in [
+        (
+            "SP_EXPONENTIAL",
+            111.2360544058,
+            1.0002021344,
+            0.05026908949,
+            0.03853398995,
+            0.1500742626,
+            0.6326354028,
+            0.3105754873,
+            0.81 / 2f64.ln(),
+        ),
+        (
+            "SP_GAUSSIAN",
+            112.3705459625,
+            0.9863700711,
+            0.05540404499,
+            0.02939783850,
+            0.008702763227,
+            0.5517377826,
+            0.2137833587,
+            0.81 / 2f64.ln().sqrt(),
+        ),
+        (
+            "SP_SPHERICAL",
+            111.6521836653,
+            1.1276599854,
+            0.07920338989,
+            0.04630951886,
+            0.2457092700,
+            2.0346160014,
+            0.4833480752,
+            0.81 / 0.34729635533386,
+        ),
+    ] {
+        let name = format!("Repeated Measures / {shape} range");
+        // At 1E+/-110 the squared distances still fit, but the cubed ranges do not.
+        for scale in [1.0, 1e-110, 1e110, 1e-170, 1e170] {
+            for (coords, unit) in [("pos", scale), ("pos b", 1.25 * scale)] {
+                let (engine, t) = run(&format!(
+                    "{}MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS({coords}) /PRINT SOLUTION TESTCOV R HISTORY COVB.",
+                    spatial_waves(scale)
+                ));
+                let case = format!("{shape} {coords} {scale:e}");
+                assert!(
+                    !engine.warnings().iter().any(|w| w.starts_with("MIXED")),
+                    "{case}: {:?}",
+                    engine.warnings()
+                );
+                agree(
+                    &t,
+                    &case,
+                    &[
+                        (
+                            "Information Criteria",
+                            "-2 Restricted Log Likelihood",
+                            "Value",
+                            likelihood,
+                        ),
+                        (
+                            cov,
+                            &format!("Repeated Measures / {shape} variance"),
+                            "Estimate",
+                            variance,
+                        ),
+                        (fixed, "Intercept", "Estimate", beta),
+                        (covb, "Intercept", "Intercept", c),
+                        (r, "[wave = 1]", "[wave = 2]", r12),
+                        (cov, &name, "Wald Z", range / se),
+                    ],
+                );
+                let check = |got: f64, want: f64| {
+                    assert!(
+                        (got / unit - want).abs() < 1e-5 * want,
+                        "{case}: {got} vs {want} * {unit}"
+                    )
+                };
+                let w: f64 = 1.95996398454 * se / range;
+                for (column, want) in [
+                    ("Estimate", range),
+                    ("Std. Error", se),
+                    ("95% Confidence Interval / Lower Bound", range * (-w).exp()),
+                    ("95% Confidence Interval / Upper Bound", range * w.exp()),
+                ] {
+                    check(cell(&t, cov, &name, column).unwrap(), want);
+                }
+                let history = &t
+                    .iter()
+                    .find(|t| t.title == "Iteration History")
+                    .unwrap()
+                    .rows;
+                for (row, want) in [(&history[0], start), (history.last().unwrap(), range)] {
+                    let Cell::Number(got) = row[5] else {
+                        panic!("{case}")
+                    };
+                    check(got, want);
+                }
+            }
+        }
+    }
+}
+
+/// The pair sums and differences are independent, with REML variance ratio
+/// (20 * 1.5^2 / 19) : 1. Thus rho = 13/32, with log ratio variance 2/19 + 2/20.
+#[test]
+fn spatial_range_reports_only_representable_results() {
+    let pairs = |a: f64, b: f64| {
+        let mut data = String::from("DATA LIST LIST /id wave pos y.\nBEGIN DATA\n");
+        for id in 1..=20 {
+            let m = if id % 2 == 0 { 1.5 } else { -1.5 };
+            data.push_str(&format!(
+                "{id} 1 {a:e} {}\n{id} 2 {b:e} {}\n",
+                m + 1.0,
+                m - 1.0
+            ));
+        }
+        data + "END DATA.\n"
+    };
+    let fit = "MIXED y BY wave /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(pos) /PRINT=TESTCOV HISTORY.";
+    let tiny = f64::from_bits(1);
+    for (a, b) in [(-1e308, 1e308), (0.0, tiny)] {
+        let (engine, t) = run(&(pairs(a, b) + fit));
+        let get = |col| {
+            cell(
+                &t,
+                "Estimates of Covariance Parameters",
+                "Repeated Measures / SP_EXPONENTIAL range",
+                col,
+            )
+        };
+        assert!(
+            engine
+                .warnings()
+                .iter()
+                .any(|w| w.contains("outside the numeric range")),
+            "{:?}",
+            engine.warnings()
+        );
+        assert!((get("Wald Z").unwrap() - 1.934744404).abs() < 1e-6);
+        let lo = get("95% Confidence Interval / Lower Bound");
+        let hi = get("95% Confidence Interval / Upper Bound");
+        if a == 0.0 {
+            assert_eq!(get("Estimate"), Some(tiny));
+            assert_eq!(get("Std. Error"), Some(tiny));
+            assert_eq!(lo, None);
+            assert_eq!(hi, Some(3.0 * tiny));
+        } else {
+            assert_eq!(get("Estimate"), None);
+            assert!((get("Std. Error").unwrap() / 1e308 - 1.147584056).abs() < 1e-6);
+            assert!((lo.unwrap() / 1e308 - 0.806218116).abs() < 1e-6);
+            assert_eq!(hi, None);
+        }
+    }
+    assert!(crate::common::fails_on(&pairs(tiny, tiny), fit).contains("not positive definite"));
+    // One subject with remote pairs has the same block diagonal covariance.
+    let (_, t) = run(&format!(
+        "{}COMPUTE wave = $CASENUM.\nCOMPUTE origin = id * 1E250.\nCOMPUTE id = 1.\n{}",
+        pairs(0.0, 1e-170),
+        fit.replace("SPCOORDS(pos)", "SPCOORDS(pos origin)")
+    ));
+    let estimate = cell(
+        &t,
+        "Estimates of Covariance Parameters",
+        "Repeated Measures / SP_EXPONENTIAL range",
+        "Estimate",
+    )
+    .unwrap();
+    assert!((estimate / 1e-170 - 1.110140915).abs() < 1e-6);
+}
+
 /// PRINT R of a spatial structure shows the first person's own block: the variance times the
 /// correlation at the Euclidean distance of the two visits' coordinates (person 1 has t = 0.1,
 /// 1.5, 1.6, 8.6, 9.9 and x = 3.5, 3.5, 3.6, 0.1, 0.6), from the covariance parameters of the
