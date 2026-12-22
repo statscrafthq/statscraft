@@ -161,30 +161,42 @@ fn power_unit(rho: f64) -> f64 {
 /// A number carrying two first-order parts and their cross part, so that one evaluation of a
 /// structure's formula gives an exact first or second derivative.
 #[derive(Clone, Copy)]
-struct Dual {
-    v: f64,
-    a: f64,
-    b: f64,
-    ab: f64,
+struct Dual<T = f64> {
+    v: T,
+    a: T,
+    b: T,
+    ab: T,
 }
 
-impl Dual {
-    fn constant(v: f64) -> Dual {
+impl<T> Dual<T>
+where
+    T: Copy + From<f64> + std::ops::Add<Output = T> + std::ops::Mul<Output = T>,
+{
+    fn constant(v: f64) -> Self {
         Dual {
-            v,
-            a: 0.0,
-            b: 0.0,
-            ab: 0.0,
+            v: T::from(v),
+            a: T::from(0.0),
+            b: T::from(0.0),
+            ab: T::from(0.0),
         }
     }
 
     /// g of the number, given g, g' and g'' at its value.
-    fn chain(self, g: f64, g1: f64, g2: f64) -> Dual {
+    fn chain(self, g: T, g1: T, g2: T) -> Self {
         Dual {
             v: g,
             a: g1 * self.a,
             b: g1 * self.b,
             ab: g1 * self.ab + g2 * self.a * self.b,
+        }
+    }
+
+    fn product(self, o: Self) -> Self {
+        Dual {
+            v: self.v * o.v,
+            a: self.a * o.v + self.v * o.a,
+            b: self.b * o.v + self.v * o.b,
+            ab: self.ab * o.v + self.a * o.b + self.b * o.a + self.v * o.ab,
         }
     }
 }
@@ -241,9 +253,9 @@ impl Num for f64 {
     }
 }
 
-impl std::ops::Add for Dual {
-    type Output = Dual;
-    fn add(self, o: Dual) -> Dual {
+impl<T: std::ops::Add<Output = T>> std::ops::Add for Dual<T> {
+    type Output = Self;
+    fn add(self, o: Self) -> Self {
         Dual {
             v: self.v + o.v,
             a: self.a + o.a,
@@ -253,9 +265,9 @@ impl std::ops::Add for Dual {
     }
 }
 
-impl std::ops::Sub for Dual {
-    type Output = Dual;
-    fn sub(self, o: Dual) -> Dual {
+impl<T: std::ops::Sub<Output = T>> std::ops::Sub for Dual<T> {
+    type Output = Self;
+    fn sub(self, o: Self) -> Self {
         Dual {
             v: self.v - o.v,
             a: self.a - o.a,
@@ -267,12 +279,7 @@ impl std::ops::Sub for Dual {
 
 impl Num for Dual {
     fn mul(self, o: Dual) -> Dual {
-        Dual {
-            v: self.v * o.v,
-            a: self.a * o.v + self.v * o.a,
-            b: self.b * o.v + self.v * o.b,
-            ab: self.ab * o.v + self.a * o.b + self.b * o.a + self.v * o.ab,
-        }
+        self.product(o)
     }
     fn sqrt(self) -> Dual {
         let r = self.v.sqrt();

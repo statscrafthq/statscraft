@@ -3,8 +3,11 @@
 //! Eliminate their normalized mean with pivot P = (A + m C)[S,S]. The remaining
 //! waves again share one C, even if they have different sets of observations.
 
-use super::{Dual, Num, Scaled, exponent, scale, scaled_sum};
-use crate::mixed::{Block, Matrix, dot, mat_vec};
+mod range;
+
+use self::range::{Fast, Scalar};
+use super::{Dual, Scaled, exponent, scale, scaled_sum};
+use crate::mixed::Block;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -14,27 +17,37 @@ struct Pattern {
     rows: Range<usize>,
 }
 
-struct Pivot {
-    mean: Matrix,
-    contrast: Matrix,
-    gain: Matrix,
+struct Pivot<T> {
+    mean: Vec<Vec<T>>,
+    contrast: Vec<Vec<T>>,
+    gain: Vec<Vec<T>>,
+}
+
+enum Pivots {
+    Fast(Vec<Pivot<Fast>>),
+    Wide(Vec<Pivot<Scaled>>),
 }
 
 pub(super) struct Factor {
     width: usize,
     patterns: Vec<Pattern>,
-    pivots: Vec<Pivot>,
+    pivots: Pivots,
     th: Vec<f64>,
     units: Vec<i32>,
     row_units: Vec<i32>,
-    resolution: f64,
-    corrections: usize,
     pub(super) logdet: f64,
 }
 
 fn index(i: usize, j: usize) -> usize {
     let a = i.max(j);
     a * (a + 1) / 2 + i.min(j)
+}
+
+// Neither the common mean nor the contrast dominates the wave covariance.
+fn weak_waves(patterns: &[Pattern], rho: f64) -> bool {
+    let waves: usize = patterns.iter().map(|p| p.rows.len() / p.levels.len()).sum();
+    let change = waves as f64 * rho;
+    change.abs() <= (1.0 - rho) + change.min(0.0)
 }
 
 // Keep the fused cancellation at the positivity boundary. If the result loses
@@ -49,19 +62,30 @@ fn coupled(rho: f64, other: f64, here: f64) -> Scaled {
     Scaled(r.mul_add(w, scale(here, -e - f)), e + f)
 }
 
-type Square = Vec<Vec<Dual>>;
+type Square<T> = Vec<Vec<Dual<T>>>;
+
+fn reciprocal<T: Scalar>(x: Dual<T>) -> Dual<T> {
+    let v = x.v;
+    x.chain(
+        T::from(1.0) / v,
+        T::from(-1.0) / (v * v),
+        T::from(2.0) / (v * v * v),
+    )
+}
 
 // Symmetric sweep on a single observed pivot, differentiating log |P| and P^-1 together.
-fn invert(p: &mut Square) -> Option<Dual> {
+fn invert<T: Scalar>(p: &mut Square<T>) -> Option<Dual<T>> {
     let zero = Dual::constant(0.0);
     let mut log = zero;
     for k in 0..p.len() {
         let d = p[k][k];
-        if !(d.v > 0.0 && d.v.is_finite()) {
+        let value = d.v.log();
+        if !value.is_finite() {
             return None;
         }
-        log = log + d.ln();
-        let inv = d.recip();
+        let v = d.v;
+        log = log + d.chain(T::from(value), T::from(1.0) / v, T::from(-1.0) / (v * v));
+        let inv = reciprocal(d);
         // Subtract column column' / d from the unswept entries, accumulating -P^-1.
         let mut column = p[k].clone();
         column[k] = Dual::constant(-1.0);
@@ -70,12 +94,12 @@ fn invert(p: &mut Square) -> Option<Dual> {
             let (before, tail) = p.split_at_mut(i);
             let row = &mut tail[0];
             row[k] = zero;
-            let ratio = v.mul(inv);
+            let ratio = v.product(inv);
             for (j, other) in before.iter_mut().enumerate() {
-                row[j] = row[j] - ratio.mul(column[j]);
+                row[j] = row[j] - ratio.product(column[j]);
                 other[i] = row[j];
             }
-            row[i] = row[i] - ratio.mul(v);
+            row[i] = row[i] - ratio.product(v);
         }
     }
     for x in p.iter_mut().flatten() {
@@ -137,13 +161,7 @@ impl Factor {
             observed[first(i)] = true;
         }
         let mut th = th.to_vec();
-        let rate = th.len() - 1;
         let mut units = vec![0; th.len()];
-        let mut corrections = 0;
-        let rho = th[rate];
-        let wave = if rho == 0.0 { 1.0 } else { rho.abs() };
-        let mut coupling = wave;
-        let mut split = Vec::new();
         for i in 0..width {
             for j in 0..=i {
                 let k = index(i, j);
@@ -151,42 +169,19 @@ impl Factor {
                 if !observed[i] || !observed[j] {
                     th[k] = 0.0;
                 }
-                // Disjoint levels can have unbounded H_ij even though rho H_ij is small.
-                // Transfer excess powers to rho before forming C, leaving room for derivatives.
-                if th[k] != 0.0 {
-                    units[rate] = units[rate].min(units[k] - exponent(th[k]) + f64::MAX_EXP / 4);
-                }
-                if i == j || th[k] == 0.0 {
-                    continue;
-                }
-                let h = scale(th[k], -units[k]).abs();
-                if h < f64::MIN_POSITIVE || (1.0 - rho) * h < f64::MIN_POSITIVE {
-                    split.push(k);
-                } else if h * wave < f64::MIN_POSITIVE {
-                    corrections += 1;
-                    coupling = coupling.min(h);
-                } else {
-                    coupling = coupling.min(h * wave);
-                }
             }
         }
         let row_units: Vec<_> = order.iter().map(|&i| powers[first(i)]).collect();
         let log_d: f64 = row_units.iter().map(|&e| f64::from(e)).sum();
-        let (log, mut pivots) = eliminate(width, &patterns, &th, &units, None, None, false)?;
-        if !split.is_empty() {
-            // Only the auxiliary solve separates subnormal entries. The original
-            // pivots determine positivity, the determinant and all derivatives.
-            corrections += split.len();
-            let mut base = th.clone();
-            for k in split {
-                base[k] = 0.0;
-            }
-            if let Some((_, factors)) =
-                eliminate(width, &patterns, &base, &units, None, None, false)
-            {
-                pivots = factors;
-            }
-        }
+        let (log, pivots) =
+            match eliminate::<Fast>(width, &patterns, &th, &units, None, None, false) {
+                Some((log, pivots)) => (log.v.0, Pivots::Fast(pivots)),
+                None => {
+                    let (log, pivots) =
+                        eliminate::<Scaled>(width, &patterns, &th, &units, None, None, false)?;
+                    (log.v.value(0), Pivots::Wide(pivots))
+                }
+            };
         Some((
             order,
             Self {
@@ -196,11 +191,7 @@ impl Factor {
                 th,
                 units,
                 row_units,
-                resolution: f64::MIN_POSITIVE * cases.len() as f64 / coupling,
-                // Each correction crosses one more weak link. A simple path
-                // through the observed levels uses at most width - 1 links.
-                corrections: corrections.min(width - 1),
-                logdet: log.v + 2.0 * log_d * std::f64::consts::LN_2,
+                logdet: log + 2.0 * log_d * std::f64::consts::LN_2,
             },
         ))
     }
@@ -212,30 +203,9 @@ impl Factor {
         } else {
             (s, t)
         };
-        let rho = self.th[rate];
-        // Lift subnormal couplings in the off-wave trace, before applying U.
-        let lift = if s == rate && t != Some(rate) && rho.is_subnormal() {
-            2 * f64::MANTISSA_DIGITS as i32
-        } else {
-            0
-        };
-        // A derivative linking disjoint waves can contribute two factors of rho
-        // before restoring the units of U. Keep those products in range.
-        let mut power = if rho != 0.0 && rho * rho < f64::MIN_POSITIVE {
-            -exponent(rho)
-        } else {
-            0
-        };
-        if power != 0
-            && product
-            && let Some(x) = t.and_then(|k| self.disjoint_variances(s, k, rho))
-        {
-            return x;
-        }
-        loop {
-            let seed = |k| (k, if k == rate { lift } else { power });
-            let (s, t) = (seed(s), t.map(seed));
-            let (log, _) = eliminate(
+        let unit = -self.units[s] - t.map_or(0, |k| self.units[k]);
+        if matches!(self.pivots, Pivots::Fast(_))
+            && let Some((log, _)) = eliminate::<Fast>(
                 self.width,
                 &self.patterns,
                 &self.th,
@@ -244,135 +214,149 @@ impl Factor {
                 t,
                 product,
             )
-            .expect("same pivots");
-            let x = if product { -log.ab } else { log.a };
-            if power == 0 || x.is_finite() {
-                let unit = |(k, shift): (usize, i32)| self.units[k] + shift;
-                return scale(x, -unit(s) - t.map_or(0, unit));
+        {
+            let x = if product { -log.ab.0 } else { log.a.0 };
+            if x.is_finite() {
+                return scale(x, unit);
             }
-            // Within-wave derivatives can overflow with the same scaling.
-            power /= 2;
         }
-    }
-
-    // For two variances confined to distinct patterns, the inverse cross block
-    // has only a mean mode. Square it in solve units even if rho H rounded to zero.
-    fn disjoint_variances(&self, s: usize, t: usize, rho: f64) -> Option<f64> {
-        let series = |k| {
-            let i = (0..self.width).find(|&i| index(i, i) == k)?;
-            let mut observed = self.patterns.iter().filter(|p| p.levels.contains(&i));
-            let p = observed.next()?;
-            if observed.next().is_some() {
-                return None;
-            }
-            let start = p.rows.start + p.levels.iter().position(|&x| x == i)?;
-            Some((p.rows.start, (start..p.rows.end).step_by(p.levels.len())))
-        };
-        let (first, a) = series(s)?;
-        let (second, mut b) = series(t)?;
-        if first == second {
-            return None;
+        let (log, _) = eliminate::<Scaled>(
+            self.width,
+            &self.patterns,
+            &self.th,
+            &self.units,
+            Some(s),
+            t,
+            product,
+        )
+        .expect("same pivots");
+        if product {
+            -log.ab.value(unit)
+        } else {
+            log.a.value(unit)
         }
-        let (m, n) = (a.len() as f64, b.len() as f64);
-        let mut x = vec![0.0; self.row_units.len()];
-        for i in a {
-            x[i] = 1.0;
-        }
-        let y = self.solve(&x)[b.next()?];
-        let mode = |k| rho.mul_add(k - 1.0, 1.0);
-        Some(y.times(y.0).times(n / m * mode(m) * mode(n)).value(y.1))
     }
 
     pub(super) fn solve(&self, w: &[f64]) -> Vec<Scaled> {
-        let mut totals = if self.corrections > 0 {
-            vec![Scaled::new(0.0); self.width]
-        } else {
-            Vec::new()
-        };
-        let inputs = w.iter().map(|&x| Scaled(x, 0)).collect();
-        let mut result = self.solve_scaled(inputs, &mut totals);
-        for _ in 0..self.corrections {
-            // A cross term lost in D^-1 U D^-1 can still matter in R x.
-            // Form w - R x in original units, using the solved means directly
-            // so summing nearly opposite contrasts cannot erase their total.
-            let rho = self.th[self.th.len() - 1];
-            let mut residual = vec![Scaled::new(0.0); w.len()];
+        match &self.pivots {
+            Pivots::Wide(p) => self.solve_wide(w, p),
+            Pivots::Fast(p) => {
+                let result = self.solve_with(w, p);
+                if result.iter().all(|x| x.0.is_finite()) {
+                    return result;
+                }
+                let (_, wide) = eliminate::<Scaled>(
+                    self.width,
+                    &self.patterns,
+                    &self.th,
+                    &self.units,
+                    None,
+                    None,
+                    false,
+                )
+                .expect("same pivots");
+                self.solve_wide(w, &wide)
+            }
+        }
+    }
+
+    fn solve_wide(&self, w: &[f64], pivots: &[Pivot<Scaled>]) -> Vec<Scaled> {
+        let mut dx = self.solve_with(w, pivots);
+        let rho = self.th[self.th.len() - 1];
+        if self.patterns.len() == 1 || rho == 0.0 || !weak_waves(&self.patterns, rho) {
+            return dx;
+        }
+        // On overlapping patterns, first-order wave effects can cancel exactly.
+        // Carry the residual and solution as sums of parts. Allow a mantissa
+        // for the answer and enough more to span the gap from rho to rho^2.
+        let mut rhs: Vec<_> = w.iter().map(|&v| vec![Scaled::from(v)]).collect();
+        let mut result: Vec<_> = dx.iter().map(|&v| vec![v]).collect();
+        let passes = 2 + (-exponent(rho)) / f64::MANTISSA_DIGITS as i32;
+        for _ in 0..passes {
+            let mut columns = vec![Vec::new(); self.width];
+            for p in &self.patterns {
+                for (&i, &v) in p.levels.iter().cycle().zip(&dx[p.rows.clone()]) {
+                    columns[i].push(v);
+                }
+            }
+            let totals: Vec<_> = columns
+                .into_iter()
+                .map(|v| Scaled::parts(v.into_iter()))
+                .collect();
+            let mut residual = Vec::with_capacity(w.len());
             for p in &self.patterns {
                 let n = p.levels.len();
-                for (k, &i) in p.levels.iter().enumerate() {
-                    let mut common = Scaled::new(0.0);
-                    for (j, &x) in totals.iter().enumerate() {
-                        common = common.plus(x.times(-rho).times(self.th[index(i, j)]));
-                    }
-                    for start in p.rows.clone().step_by(n) {
-                        let mut r = Scaled::new(w[start + k]).plus(common);
-                        for (l, &j) in p.levels.iter().enumerate() {
-                            r = r.plus(
-                                result[start + l]
-                                    .times(rho - 1.0)
-                                    .times(self.th[index(i, j)]),
-                            );
-                        }
-                        residual[start + k] = r;
+                for j in p.rows.clone().step_by(n) {
+                    for (k, &i) in p.levels.iter().enumerate() {
+                        let here = p.levels.iter().enumerate().flat_map(|(l, &q)| {
+                            let z = dx[j + l].split_product(self.th[index(i, q)]);
+                            z.into_iter()
+                                .map(|v| v.times(-1.0))
+                                .chain(z.into_iter().flat_map(|v| v.split_product(rho)))
+                        });
+                        let common = totals.iter().enumerate().flat_map(|(q, parts)| {
+                            let u = self.th[index(i, q)];
+                            parts
+                                .iter()
+                                .flat_map(|v| v.split_product(-rho))
+                                .flat_map(move |v| v.split_product(u))
+                        });
+                        let row = &mut rhs[j + k];
+                        *row = Scaled::parts(row.iter().copied().chain(here).chain(common));
+                        let Scaled(v, e) = Scaled::total(row.iter().copied());
+                        residual.push(Scaled(v, e - self.row_units[j + k]));
                     }
                 }
             }
-            for (x, dx) in result
-                .iter_mut()
-                .zip(self.solve_scaled(residual, &mut totals))
-            {
-                *x = x.plus(dx);
+            dx = self.solve_normalized(residual, pivots);
+            for (row, &v) in result.iter_mut().zip(&dx) {
+                row.push(v);
             }
         }
         result
+            .into_iter()
+            .map(|row| Scaled::total(row.into_iter()))
+            .collect()
     }
 
-    fn solve_scaled(&self, mut inputs: Vec<Scaled>, totals: &mut [Scaled]) -> Vec<Scaled> {
-        for (x, &unit) in inputs.iter_mut().zip(&self.row_units) {
-            let Scaled(v, e) = Scaled::new(x.0);
-            *x = Scaled(v, x.1 + e - unit);
-        }
-        let mut result = vec![Scaled::new(0.0); inputs.len()];
-        let mut rhs = vec![0.0; inputs.len()];
-        // Keep weak products of the pattern mean in range before restoring D.
-        while let Some(shift) = Scaled::pass(&mut inputs, &mut rhs, self.resolution) {
-            let (solution, sums) = self.solve_normalized(&rhs);
-            for (i, (x, y)) in totals.iter_mut().zip(sums).enumerate() {
-                let Scaled(v, e) = Scaled::new(y);
-                *x = x.plus(Scaled(v, e + shift - self.units[index(i, i)] / 2));
-            }
-            for ((x, &unit), y) in result.iter_mut().zip(&self.row_units).zip(solution) {
-                let Scaled(v, e) = Scaled::new(y);
-                *x = x.plus(Scaled(v, e + shift - unit));
-            }
-        }
-        result
+    fn solve_with<T: Scalar>(&self, input: &[f64], pivots: &[Pivot<T>]) -> Vec<Scaled> {
+        let w: Vec<_> = input
+            .iter()
+            .zip(&self.row_units)
+            .map(|(&x, &e)| T::shifted(x, -e))
+            .collect();
+        self.solve_normalized(w, pivots)
     }
 
-    fn solve_normalized(&self, w: &[f64]) -> (Vec<f64>, Vec<f64>) {
-        let mut offset = vec![0.0; self.width];
-        let mut anchor = vec![0.0; self.width];
+    fn solve_normalized<T: Scalar>(&self, w: Vec<T>, pivots: &[Pivot<T>]) -> Vec<Scaled> {
+        let zero = T::from(0.0);
+        let dot = |row: &[T], x: &[T]| row.iter().zip(x).fold(zero, |z, (&a, &b)| z + a * b);
+        let mat_vec =
+            |matrix: &[Vec<T>], x: &[T]| matrix.iter().map(|row| dot(row, x)).collect::<Vec<_>>();
+        let mut offset = vec![zero; self.width];
+        let mut anchor = vec![zero; self.width];
         let mut means = Vec::new();
-        let mut out = vec![0.0; w.len()];
+        let mut out = vec![zero; w.len()];
         let rho = self.th[self.th.len() - 1];
         let direct = |m: f64| m > 1.0 && m * rho.abs() <= 1.0 - rho;
-        for (p, pivot) in self.patterns.iter().zip(&self.pivots) {
+        for (p, pivot) in self.patterns.iter().zip(pivots) {
             let n = p.levels.len();
             let rows = &w[p.rows.clone()];
-            let m = (rows.len() / n) as f64;
+            let count = (rows.len() / n) as f64;
+            let m = T::from(count);
             let center: Vec<_> = (0..n)
-                .map(|k| scaled_sum(rows.iter().skip(k).step_by(n).copied()) / m)
+                .map(|k| T::total(rows.iter().skip(k).step_by(n).copied()) / m)
                 .collect();
-            let mut low = vec![0.0; n];
-            let weak = direct(m);
-            if m > 1.0 && !weak {
+            let mut low = vec![zero; n];
+            let weak = direct(count);
+            if count > 1.0 && !weak {
                 // A rounded mean error is amplified by 1/(1-rho) on the contrast space.
                 for (k, d) in low.iter_mut().enumerate() {
-                    *d = scaled_sum(
+                    *d = T::total(
                         rows.iter()
                             .skip(k)
                             .step_by(n)
-                            .flat_map(|&x| [x, -center[k]]),
+                            .flat_map(|&x| [x, zero - center[k]]),
                     ) / m;
                 }
             }
@@ -383,18 +367,18 @@ impl Factor {
                 .map(|(k, &i)| ((center[k] - anchor[i]) + low[k]) - offset[i])
                 .collect();
             let solved = mat_vec(&pivot.mean, &mean);
-            if m > 1.0 {
+            if count > 1.0 {
                 // P^-1 - A^-1 = -m G[S,:]' A^-1. Apply the contrast inverse
                 // first to keep a large mean in one outcome out of the others.
-                let mut shift = vec![0.0; n];
+                let mut shift = vec![zero; n];
                 if weak {
                     for (&i, x) in p.levels.iter().zip(mat_vec(&pivot.contrast, &mean)) {
                         for (v, g) in shift.iter_mut().zip(&pivot.gain[i]) {
-                            *v -= m * x * g;
+                            *v = *v - m * x * *g;
                         }
                     }
                 }
-                let mut diff = vec![0.0; n];
+                let mut diff = vec![zero; n];
                 for (x, y) in rows
                     .chunks_exact(n)
                     .zip(out[p.rows.clone()].chunks_exact_mut(n))
@@ -408,14 +392,14 @@ impl Factor {
                         };
                     }
                     for ((v, row), d) in y.iter_mut().zip(&pivot.contrast).zip(&shift) {
-                        *v = dot(row, &diff) + d;
+                        *v = dot(row, &diff) + *d;
                     }
                 }
             }
             for (x, row) in offset.iter_mut().zip(&pivot.gain) {
-                *x += m * dot(row, &mean);
+                *x = *x + m * dot(row, &mean);
             }
-            if m * rho > 1.0 - rho && p.rows.end < w.len() {
+            if count * rho > 1.0 - rho && p.rows.end < w.len() {
                 // On S, I - m G = A P^-1. Keep the small distance to the
                 // current mean so the next pattern can subtract it accurately.
                 for (k, &i) in p.levels.iter().enumerate() {
@@ -423,35 +407,43 @@ impl Factor {
                     let mut diff = low[k];
                     for (&j, &x) in p.levels.iter().zip(&solved) {
                         let u = index(i, j);
-                        diff -= (1.0 - rho) * scale(self.th[u], -self.units[u]) * x;
+                        diff =
+                            diff - T::from(1.0 - rho) * T::shifted(self.th[u], -self.units[u]) * x;
                     }
                     offset[i] = diff;
                 }
             }
             means.push((solved, weak));
         }
-        offset.fill(0.0);
-        for ((p, pivot), (mut mean, weak)) in
-            self.patterns.iter().zip(&self.pivots).zip(means).rev()
-        {
+        offset.fill(zero);
+        for ((p, pivot), (mut mean, weak)) in self.patterns.iter().zip(pivots).zip(means).rev() {
             let n = p.levels.len();
-            let m = (p.rows.len() / n) as f64;
-            let mut correction = vec![0.0; n];
+            let m = T::from((p.rows.len() / n) as f64);
+            let mut correction = vec![zero; n];
             for (&x, row) in offset.iter().zip(&pivot.gain) {
                 for (y, r) in correction.iter_mut().zip(row) {
-                    *y -= r * x;
+                    *y = *y - *r * x;
                 }
             }
             for ((&k, x), &y) in p.levels.iter().zip(&mut mean).zip(&correction) {
-                *x += y;
-                offset[k] += m * *x;
+                *x = *x + y;
+                offset[k] = offset[k] + m * *x;
             }
             let add = if weak { correction } else { mean };
-            for (x, y) in out[p.rows.clone()].iter_mut().zip(add.iter().cycle()) {
-                *x += y;
+            for (x, y) in out[p.rows.clone()]
+                .iter_mut()
+                .zip(add.iter().copied().cycle())
+            {
+                *x = *x + y;
             }
         }
-        (out, offset)
+        out.into_iter()
+            .zip(&self.row_units)
+            .map(|(x, &unit)| {
+                let Scaled(v, e) = x.scaled();
+                Scaled(v, e - unit)
+            })
+            .collect()
     }
 
     pub(super) fn times(
@@ -536,57 +528,58 @@ impl Factor {
     }
 }
 
-fn eliminate(
+fn eliminate<T: Scalar>(
     width: usize,
     patterns: &[Pattern],
     th: &[f64],
     units: &[i32],
-    s: Option<(usize, i32)>,
-    t: Option<(usize, i32)>,
+    s: Option<usize>,
+    t: Option<usize>,
     product: bool,
-) -> Option<(Dual, Vec<Pivot>)> {
+) -> Option<(Dual<T>, Vec<Pivot<T>>)> {
     let rate = th.len() - 1;
-    let scaled = |k, shift| {
-        let seed = |axis: Option<(usize, i32)>| match axis {
-            Some((i, power)) if i == k => scale(1.0, if k == rate { shift } else { shift + power }),
-            _ => 0.0,
-        };
-        Dual {
-            v: scale(th[k], shift - units[k]),
-            a: seed(s),
-            b: seed(t),
-            ab: 0.0,
-        }
+    let at = |k: usize| Dual {
+        v: T::shifted(th[k], -units[k]),
+        a: T::from(f64::from(u8::from(s == Some(k)))),
+        b: T::from(f64::from(u8::from(t == Some(k)))),
+        ab: T::from(0.0),
     };
-    let rho = scaled(rate, units[rate]);
+    let rho = at(rate);
+    let r = th[rate];
     let zero = Dual::constant(0.0);
     // Seed a single direction S_st for its trace. For a trace product use
     // S + x S_s + y S_t, whose log determinant has cross derivative -tr(S^-1 S_s S^-1 S_t).
-    let entry = |mut x: Dual| {
+    let entry = |mut x: Dual<T>| {
         if t.is_some() && !product {
             x.a = x.ab;
         }
-        x.ab = 0.0;
+        x.ab = T::from(0.0);
         x
     };
-    let u = |i, j| scaled(index(i, j), 0);
-    let a = |i, j| entry(u(i, j).mul(Dual::constant(1.0) - rho));
-    let between = |i, j| entry(scaled(index(i, j), units[rate]).mul(scaled(rate, 0)));
-    let mut c: Square = (0..width)
+    let u = |i, j| at(index(i, j));
+    let a = |i, j| entry(u(i, j).product(Dual::constant(1.0) - rho));
+    let between = |i, j| entry(u(i, j).product(rho));
+    let mut c: Square<T> = (0..width)
         .map(|i| (0..width).map(|j| between(i, j)).collect())
         .collect();
     // Let q_i count earlier waves of i and b(q) = 1 + (q-1) rho.
     // F[i,:] = b(q_i) C[i,:] - rho A[i,:] starts at zero except for
     // the separately seeded U,rho cross direction.
-    let b = |q: f64| entry(rho).chain(rho.v.mul_add(q - 1.0, 1.0), q - 1.0, 0.0);
+    let b = |q: f64| {
+        entry(rho).chain(
+            T::from(r.mul_add(q - 1.0, 1.0)),
+            T::from(q - 1.0),
+            T::from(0.0),
+        )
+    };
     let mut counts = vec![0.0; width];
     let mut residual = (patterns.len() > 1).then(|| {
         let mut e = vec![vec![zero; width]; width];
         if t.is_some() {
             for (i, row) in e.iter_mut().enumerate() {
                 for (j, x) in row.iter_mut().enumerate() {
-                    let h = scaled(index(i, j), units[rate]);
-                    *x = c[i][j] - entry(h).mul(entry(scaled(rate, 0)));
+                    let h = u(i, j);
+                    *x = c[i][j] - entry(h).product(entry(rho));
                 }
             }
         }
@@ -595,55 +588,36 @@ fn eliminate(
     let mut log = zero;
     // For an off-wave direction K, track changes to C separately from its
     // initial derivative K. The second axis differentiates the trace for U.
-    let off = s.is_some_and(|(k, _)| k == rate) && t != s && {
-        let waves: usize = patterns.iter().map(|p| p.rows.len() / p.levels.len()).sum();
-        let change = waves as f64 * rho.v;
-        // Use the ordinary pivot derivatives when a mean or contrast dominates.
-        change.abs() <= (1.0 - rho.v) + change.min(0.0)
-    };
+    let weak = weak_waves(patterns, r);
+    let off = s == Some(rate) && t != s && weak;
     let mut delta = if off {
         vec![vec![zero; width]; width]
     } else {
         Vec::new()
     };
-    // The value and b components hold the scaled C. The a and ab components
-    // hold only the Schur correction to its off-wave derivative.
-    let lift = s.filter(|&(k, _)| k == rate).map_or(0, |(_, e)| e);
-    let direction = |x: Dual| Dual {
-        a: x.a,
-        ab: x.ab,
-        ..zero
-    };
-    let base = |x: Dual| Dual {
-        v: x.v,
-        b: x.b,
-        ..zero
-    };
-    if off {
-        for (i, row) in delta.iter_mut().enumerate() {
-            for (j, x) in row.iter_mut().enumerate() {
-                *x = base(scaled(index(i, j), units[rate]).mul(scaled(rate, lift)));
-            }
-        }
-    }
     let mut slope = zero;
     let mut factors = Vec::new();
     for (r, p) in patterns.iter().enumerate() {
         let levels = &p.levels;
-        let m = Dual::constant((p.rows.len() / levels.len()) as f64);
-        let mut contrast: Square = levels
+        let count = (p.rows.len() / levels.len()) as f64;
+        let m = Dual::constant(count);
+        let mut contrast: Square<T> = levels
             .iter()
             .map(|&i| levels.iter().map(|&j| a(i, j)).collect())
             .collect();
-        let common = rho.chain(rho.v.mul_add(m.v - 1.0, 1.0), m.v - 1.0, 0.0);
-        let mut mean: Square = levels
+        let common = rho.chain(
+            T::from(th[rate].mul_add(count - 1.0, 1.0)),
+            T::from(count - 1.0),
+            T::from(0.0),
+        );
+        let mut mean: Square<T> = levels
             .iter()
             .map(|&i| {
                 levels
                     .iter()
                     .map(|&j| {
                         if r == 0 {
-                            entry(u(i, j).mul(common))
+                            entry(u(i, j).product(common))
                         } else if let Some(e) = &residual {
                             // Use the row with more previous observations for both triangles.
                             let (i, j) = if counts[i] < counts[j] {
@@ -652,20 +626,21 @@ fn eliminate(
                                 (i, j)
                             };
                             let q = counts[i];
-                            (a(i, j).mul(b(q + m.v)) + m.mul(e[i][j])).mul(b(q).recip())
+                            (a(i, j).product(b(q + count)) + m.product(e[i][j]))
+                                .product(reciprocal(b(q)))
                         } else {
-                            a(i, j) + m.mul(c[i][j])
+                            a(i, j) + m.product(c[i][j])
                         }
                     })
                     .collect()
             })
             .collect();
-        if m.v > 1.0 {
-            log = log + Dual::constant(m.v - 1.0).mul(invert(&mut contrast)?);
+        if count > 1.0 {
+            log = log + Dual::constant(count - 1.0).product(invert(&mut contrast)?);
         }
         log = log + invert(&mut mean)?;
         let mut gain = Vec::new();
-        if r + 1 < patterns.len() || s.is_none() {
+        if r + 1 < patterns.len() || s.is_none() || off {
             for (i, row) in c.iter().enumerate() {
                 // On an observed row, G = (rho I + F P^-1) / b(q+m).
                 let selected = residual.as_ref().filter(|_| levels.contains(&i));
@@ -677,11 +652,11 @@ fn eliminate(
                             let g = levels
                                 .iter()
                                 .zip(col)
-                                .fold(zero, |v, (&k, x)| v + source[k].mul(*x));
+                                .fold(zero, |v, (&k, x)| v + source[k].product(*x));
                             if selected.is_some() {
                                 let q = counts[i];
                                 let base = if i == j { entry(rho) } else { zero };
-                                (base + g).mul(b(q + m.v).recip())
+                                (base + g).product(reciprocal(b(q + count)))
                             } else {
                                 g
                             }
@@ -691,59 +666,33 @@ fn eliminate(
             }
         }
         if off {
-            let wide: Square = delta
-                .iter()
-                .map(|row| {
-                    mean.iter()
-                        .map(|col| {
-                            levels
-                                .iter()
-                                .zip(col)
-                                .fold(zero, |v, (&k, &x)| v + base(row[k]).mul(base(x)))
-                        })
-                        .collect()
-                })
-                .collect();
             // P_x = (m-1) K + m delta_x. Combine the two K terms using
             // P^-1 - A^-1 = -m A^-1 G[S,:] before any subtraction.
             for (i, &a) in levels.iter().enumerate() {
                 for (j, &b) in levels.iter().enumerate() {
-                    let mut part = mean[i][j].mul(direction(delta[a][b]));
-                    if m.v > 1.0 {
+                    let mut part = mean[i][j].product(delta[a][b]);
+                    if count > 1.0 {
                         let k = between(a, b).a;
-                        if k != 0.0 {
+                        if k.scaled().0 != 0.0 {
                             let d = levels
                                 .iter()
                                 .enumerate()
-                                .fold(zero, |v, (l, &u)| v + contrast[i][l].mul(wide[u][j]));
+                                .fold(zero, |v, (l, &u)| v + contrast[i][l].product(gain[u][j]));
                             part = part
-                                - d.mul(Dual {
-                                    a: (m.v - 1.0) * k,
+                                - d.product(Dual {
+                                    a: T::from(count - 1.0) * k,
                                     ..zero
                                 });
                         }
                     }
-                    slope = slope + m.mul(part);
-                }
-            }
-            if r + 1 < patterns.len() {
-                // Differentiate C - m C[:,S] G'. Scale one factor in each product.
-                for (i, row) in delta.iter_mut().enumerate() {
-                    let before: Vec<_> = levels.iter().map(|&k| base(row[k])).collect();
-                    for (j, x) in row.iter_mut().enumerate() {
-                        for (l, &k) in levels.iter().enumerate() {
-                            let term =
-                                before[l].mul(gain[j][l]) + direction(c[i][k]).mul(wide[j][l]);
-                            *x = *x - m.mul(term);
-                        }
-                    }
+                    slope = slope + m.product(part);
                 }
             }
         }
         if r + 1 < patterns.len() {
-            // After the first gain, keep the direct A + m C form near rho = 1.
-            // Only negative correlations can make the scalar b(q+m) vanish.
-            if rho.v >= 0.0 {
+            // Near one, use A + m C directly. For weak waves, retaining F
+            // avoids cancelling first-order terms in later gains.
+            if th[rate] >= 0.0 && !weak {
                 residual = None;
             }
             if let Some(e) = &mut residual {
@@ -751,16 +700,16 @@ fn eliminate(
                 // b(q) times the ordinary Schur correction.
                 for (i, row) in e.iter_mut().enumerate() {
                     let selected = levels.contains(&i);
-                    let factor = if selected { m } else { m.mul(b(counts[i])) };
+                    let factor = if selected { m } else { m.product(b(counts[i])) };
                     let source = if selected { &*row } else { &c[i] };
-                    let terms: Vec<_> = levels.iter().map(|&k| factor.mul(source[k])).collect();
+                    let terms: Vec<_> = levels.iter().map(|&k| factor.product(source[k])).collect();
                     for (x, g) in row.iter_mut().zip(&gain) {
                         for (&term, &y) in terms.iter().zip(g) {
-                            *x = *x - term.mul(y);
+                            *x = *x - term.product(y);
                         }
                     }
                     if selected {
-                        counts[i] += m.v;
+                        counts[i] += count;
                     }
                 }
             }
@@ -772,10 +721,16 @@ fn eliminate(
                     let selected = levels.contains(&i);
                     let mut value = if selected { zero } else { c[i][j] };
                     for (&k, &g) in levels.iter().zip(&gain[j]) {
+                        if off {
+                            let change = m.product(c[i][k]).product(g);
+                            delta[i][j].a = delta[i][j].a - change.a;
+                            delta[i][j].ab = delta[i][j].ab - change.ab;
+                            delta[j][i] = delta[i][j];
+                        }
                         value = if selected {
-                            value + a(i, k).mul(g)
+                            value + a(i, k).product(g)
                         } else {
-                            value - m.mul(c[i][k]).mul(g)
+                            value - m.product(c[i][k]).product(g)
                         };
                     }
                     next[i][j] = value;
@@ -785,7 +740,16 @@ fn eliminate(
             c = next;
         }
         if s.is_none() {
-            let values = |m: Square| {
+            if mean
+                .iter()
+                .chain(&contrast)
+                .chain(&gain)
+                .flatten()
+                .any(|x| !x.v.scaled().0.is_finite())
+            {
+                return None;
+            }
+            let values = |m: Square<T>| {
                 m.into_iter()
                     .map(|r| r.into_iter().map(|x| x.v).collect())
                     .collect()
@@ -807,7 +771,9 @@ fn eliminate(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mixed::{Depth, Model, What, cholesky_inverse, long::Long, product, trace_product};
+    use crate::mixed::{
+        Depth, Model, What, cholesky_inverse, long::Long, mat_vec, product, trace_product,
+    };
     use statscraft_syntax::CovType;
 
     fn model(waves: usize) -> Model {
@@ -973,6 +939,122 @@ mod tests {
         let y = b.solve(&w);
         relative(y[m], -h * w[0]);
         relative(y[m + 1], rho * h * w[0]);
+    }
+
+    #[test]
+    fn variance_traces_keep_a_squared_weak_cross_entry() {
+        let n = 1001;
+        let u = scale(1.0, -400);
+        for m in [n, n + 17] {
+            let levels: Vec<_> = (0..m).chain(2048..2048 + n).collect();
+            for rho in [0.0, 0.25, -0.0005] {
+                for c in [scale(1.0, -1000), -scale(1.0, -1000)] {
+                    let b = series(&[u, c, u, rho], vec![1.0; m + n], levels.clone());
+                    // The conditional variance of the shorter series is u - c^2/u.
+                    let cross = c / u / u;
+                    relative(b.trace(What::D1(1)), -2.0 * n as f64 * cross);
+                    for (s, t) in [(0, 2), (2, 0)] {
+                        relative(b.trace2(What::D1(s), What::D1(t)), n as f64 * cross * cross);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn inverse_keeps_chains_of_normal_cross_entries() {
+        let n = 671;
+        for width in [3, 4, 5] {
+            let last = width - 1;
+            let mut th = vec![0.0; index(last, last) + 2];
+            for i in 0..width {
+                th[index(i, i)] = scale(1.0, if i == 0 || i == last { -1000 } else { 1000 });
+                if i > 0 {
+                    let shift = if i == 1 || i == last { 0 } else { 1000 };
+                    th[index(i - 1, i)] = scale(1.0, shift - 1200 / last as i32);
+                }
+            }
+            for m in [n, n + 13] {
+                let levels: Vec<_> = (0..width)
+                    .flat_map(|i| {
+                        let count = if i == 0 || i == last { n } else { m };
+                        (0..count).map(move |k| i * 2048 + k)
+                    })
+                    .collect();
+                for rho in [0.0, 0.25, -0.001] {
+                    *th.last_mut().unwrap() = rho;
+                    for sign in [1.0, -1.0] {
+                        th[1] = th[1].abs() * sign;
+                        let b = series(&th, vec![1.0; levels.len()], levels.clone());
+                        // Conditioning on the full interior leaves the same endpoint
+                        // precision on n waves. Its cofactor uses every link once.
+                        let cross = scale(sign * (-1.0_f64).powi(last as i32), -700);
+                        let tail = -rho / ((1.0 - rho) * (1.0 + (n - 1) as f64 * rho));
+                        let end = levels.len() - n;
+                        let precision = scale(cross, 500);
+                        let a = What::D1(0);
+                        let d = What::D1(index(last, last));
+                        relative(b.trace2(a, d), n as f64 * precision * precision);
+                        relative(b.trace2(d, a), n as f64 * precision * precision);
+                        relative(
+                            b.trace(What::D1(index(last, 0))),
+                            2.0 * n as f64 * precision,
+                        );
+                        for (i, j) in [(0, end), (end, 0)] {
+                            let mut w = vec![0.0; levels.len()];
+                            w[i] = scale(1.0, -500);
+                            let y = b.solve(&w);
+                            relative(y[j], cross * (1.0 / (1.0 - rho) + tail));
+                            if rho != 0.0 {
+                                relative(y[j + 1], cross * tail);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn weak_wave_links_survive_cancellation_on_nonnested_grids() {
+        let u = scale(1.0, -1000);
+        let h = scale(1.0, -600);
+        let levels: Vec<_> = [[0, 1, 2, 4, 6].as_slice(), &[0, 1, 3, 5], &[2, 3, 4, 5, 6]]
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, waves)| waves.iter().map(move |&j| i * 2048 + j))
+            .collect();
+        for rho in [1e-20, -1e-20, 1e-28] {
+            let b = series(
+                &[u, h, 1.0 / u, 0.0, -h, u, rho],
+                vec![1.0; levels.len()],
+                levels.clone(),
+            );
+            // A dense inverse gives these leading terms. Further powers of rho
+            // are below one rounding unit at both destinations.
+            let mut w = vec![0.0; levels.len()];
+            w[5] = scale(1.0, 500);
+            relative(b.solve(&w)[10], scale(-3.0, -100) * rho * rho);
+            w[5] = 0.0;
+            w[2] = scale(1.0, -500);
+            relative(b.solve(&w)[9], scale(4.0, -700) * rho * rho * rho);
+        }
+        // Unequal mantissas also require the low parts of the residual products.
+        // Reference values use a 950-digit inverse of the 14 observed rows.
+        for rho in [1e-20, -1e-20, 1e-50] {
+            let b = series(
+                &[1.3 * u, 0.35 * h, 1.5 / u, 0.0, -0.725 * h, 1.7 * u, rho],
+                vec![1.0; levels.len()],
+                levels.clone(),
+            );
+            let mut w = vec![0.0; levels.len()];
+            w[5] = scale(1.0, 500);
+            relative(b.solve(&w)[10], -6.72851948570863e-31 * rho * rho);
+            relative(
+                b.trace2(What::D1(0), What::D1(5)),
+                3.630502610944482e-122 * rho * rho,
+            );
+        }
     }
 
     #[test]
