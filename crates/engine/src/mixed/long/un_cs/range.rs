@@ -9,8 +9,19 @@ pub(super) trait Scalar:
 {
     fn shifted(x: f64, shift: i32) -> Self;
     fn scaled(self) -> Scaled;
+    fn is_zero(self) -> bool;
+    fn abs(self) -> Self;
+    fn lost(self, magnitude: Self) -> bool;
+    fn split(self, y: Self) -> [Self; 2];
     fn total(values: impl Iterator<Item = Self>) -> Self;
     fn log(self) -> f64;
+    fn compact(
+        _terms: impl Iterator<Item = (Self, Self)>,
+        _local: &Sum<Self>,
+        _common: &Sum<Self>,
+    ) -> Option<Self> {
+        None
+    }
 }
 
 // A nonfinite result signals the caller to replay. It never decides positivity.
@@ -61,7 +72,75 @@ impl Div for Fast {
     }
 }
 
+// A pair is usually enough. Track discarded bits so cancellation can trigger
+// a full expansion for just this output.
+#[derive(Default)]
+struct Pair {
+    high: f64,
+    low: f64,
+    lost: f64,
+}
+
+impl Pair {
+    fn add(&mut self, x: f64) {
+        let (high, error) = two_sum(self.high, x);
+        let (low, lost) = two_sum(self.low, error);
+        self.high = high;
+        self.low = low;
+        self.lost += lost.abs();
+    }
+
+    fn product(&mut self, x: Fast, y: Fast) {
+        let [high, low] = x.split(y);
+        self.add(high.0);
+        self.add(low.0);
+    }
+}
+
 impl Scalar for Fast {
+    fn abs(self) -> Self {
+        Self(self.0.abs())
+    }
+    fn lost(self, magnitude: Self) -> bool {
+        self.0.abs() <= magnitude.0 * f64::EPSILON
+    }
+
+    fn compact(
+        terms: impl Iterator<Item = (Self, Self)>,
+        local: &Sum<Self>,
+        common: &Sum<Self>,
+    ) -> Option<Self> {
+        let mut here = Pair::default();
+        for (u, x) in terms {
+            here.product(u, x);
+        }
+        let mut y = Pair::default();
+        for &v in &local.0 {
+            y.product(v, Self(here.high));
+            y.product(v, Self(here.low));
+            y.lost += v.0.abs() * here.lost;
+        }
+        for &x in &common.0 {
+            y.add(x.0);
+        }
+        let value = y.high + y.low;
+        (value.abs() + y.lost == value.abs()).then_some(Self(value))
+    }
+
+    fn is_zero(self) -> bool {
+        self.0 == 0.0
+    }
+    fn split(self, y: Self) -> [Self; 2] {
+        let high = self.0 * y.0;
+        // The last bit of an exact product can be two mantissas below its leading bit.
+        if high.abs() < f64::MIN_POSITIVE / (f64::EPSILON * f64::EPSILON)
+            && !self.is_zero()
+            && !y.is_zero()
+        {
+            return [Self(f64::NAN), Self(0.0)];
+        }
+        [Self(high), Self(self.0.mul_add(y.0, -high))]
+    }
     fn shifted(x: f64, shift: i32) -> Self {
         Self::checked(scale(x, shift), x == 0.0)
     }
@@ -112,6 +191,21 @@ impl Div for Scaled {
 }
 
 impl Scalar for Scaled {
+    fn abs(self) -> Self {
+        Self(self.0.abs(), self.1)
+    }
+    fn lost(self, magnitude: Self) -> bool {
+        self.value(-magnitude.1).abs() <= magnitude.0 * f64::EPSILON
+    }
+
+    fn is_zero(self) -> bool {
+        self.0 == 0.0
+    }
+    fn split(self, y: Self) -> [Self; 2] {
+        let high = self.0 * y.0;
+        let low = self.0.mul_add(y.0, -high);
+        [Self(high, self.1 + y.1), Self(low, self.1 + y.1)]
+    }
     fn shifted(x: f64, shift: i32) -> Self {
         if x == 0.0 {
             return Self(0.0, 0);
@@ -140,25 +234,72 @@ impl Scalar for Scaled {
 impl Scaled {
     // Both factors are in mantissa units, so the low product stays in range.
     pub(super) fn split_product(self, factor: f64) -> [Self; 2] {
-        let Self(y, e) = Self::new(factor);
-        let high = self.0 * y;
-        let low = self.0.mul_add(y, -high);
-        [Self(high, self.1 + e), Self(low, self.1 + e)]
+        self.split(Self::new(factor))
     }
 
     pub(super) fn parts(values: impl Iterator<Item = Self>) -> Vec<Self> {
-        // TwoSum retains the low part of a pattern mean across exponent changes.
-        let mut parts = Vec::<Self>::new();
-        for mut x in values {
-            parts.retain_mut(|y| {
-                let sum = x + *y;
-                let b = sum - x;
-                *y = (x - (sum - b)) + (*y - b);
-                x = sum;
-                y.0 != 0.0
-            });
-            parts.push(x);
+        let mut sum = Sum::new();
+        for x in values {
+            sum.add(x);
         }
-        parts
+        sum.0
+    }
+}
+
+fn two_sum<T: Copy + Add<Output = T> + Sub<Output = T>>(x: T, y: T) -> (T, T) {
+    let sum = x + y;
+    let b = sum - x;
+    (sum, (x - (sum - b)) + (y - b))
+}
+
+// Keep the low parts of both products and additions until all outcomes have contributed.
+#[derive(Clone)]
+pub(super) struct Sum<T>(pub(super) Vec<T>);
+
+impl<T: Scalar> Sum<T> {
+    pub(super) fn new() -> Self {
+        Self(Vec::new())
+    }
+    pub(super) fn add(&mut self, mut x: T) {
+        if x.is_zero() {
+            return;
+        }
+        self.0.retain_mut(|y| {
+            (x, *y) = two_sum(x, *y);
+            !y.is_zero()
+        });
+        if !x.is_zero() {
+            self.0.push(x);
+        }
+    }
+    pub(super) fn product(&mut self, x: T, y: T) {
+        let [hi, lo] = x.split(y);
+        self.add(hi);
+        self.add(lo);
+    }
+    // If the result is within the rounding error of the input terms, the
+    // pivot entries themselves can need residual refinement.
+    pub(super) fn project(
+        &mut self,
+        terms: impl Iterator<Item = (T, T)>,
+        shift: T,
+        refine: &mut bool,
+    ) -> T {
+        self.0.clear();
+        self.add(shift);
+        let mut magnitude = shift.abs();
+        for (x, y) in terms {
+            let [hi, lo] = x.split(y);
+            self.add(hi);
+            self.add(lo);
+            magnitude = magnitude + hi.abs();
+        }
+        let value = self.value();
+        *refine |= !magnitude.is_zero() && value.lost(magnitude);
+        value
+    }
+
+    pub(super) fn value(&self) -> T {
+        self.0.iter().copied().fold(T::from(0.0), |x, y| x + y)
     }
 }
