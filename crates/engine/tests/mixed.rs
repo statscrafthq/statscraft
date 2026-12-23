@@ -2558,30 +2558,6 @@ fn kronecker_structures_agree_with_the_written_out_likelihood() {
 // at each rho, then difference the objective with 60 decimal digits for the errors.
 #[test]
 fn long_un_cs_likelihood_and_saved_cases() {
-    use std::fmt::Write;
-    let mut rows = Vec::new();
-    let mut means = [0.0; 2];
-    for id in 1..=8 {
-        for wave in 1..=1001 {
-            let (s, j) = (id as f64, wave as f64);
-            let a = (41.0 * s + 1.41 * j).sin() + (0.11 * s + 0.312 * j).cos();
-            let b = (31.0 * s + 1.119 * j).sin() + (0.16 * s + 0.869 * j).cos();
-            let y = [
-                a + 0.5 * (2.0 * s).sin(),
-                2.0 + 0.4 * a + b + 0.6 * (3.0 * s).cos(),
-            ];
-            for k in 0..2 {
-                means[k] += y[k] / 8008.0;
-                rows.push((id, wave, k, y[k]));
-            }
-        }
-    }
-    rows.sort_by_key(|&(id, wave, k, _)| (k, 1002 - wave, id));
-    let mut data = String::from("DATA LIST FREE /id wave kind y.\nBEGIN DATA.\n");
-    for &(id, wave, k, y) in &rows {
-        writeln!(data, "{id} {wave} {} {y}", k + 1).unwrap();
-    }
-    data.push_str("END DATA.\nVARIABLE LEVEL kind (NOMINAL).\n");
     let estimates = [
         1.228191015125,
         0.489095449723,
@@ -2594,12 +2570,73 @@ fn long_un_cs_likelihood_and_saved_cases() {
         0.102887217352,
         0.057540544304,
     ];
-    let mixed =
-        "MIXED y BY kind /FIXED=kind /REPEATED=wave | SUBJECT(id) KRONECKER(kind) COVTYPE(UN_CS)
-         /CRITERIA PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=PRED(fit) RESID(err).";
-    let genlinmixed = "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave KRONECKER_MEASURES=kind
-         COVARIANCE_TYPE=UN_CS /FIELDS TARGET=y /FIXED EFFECTS=kind /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE)
-         /SAVE PREDICTED_VALUES(fit) PEARSON_RESIDUALS(err).";
+    long_kronecker("UN_CS", 45554.5534849331, estimates, errors);
+}
+
+// Profile U from the AR precision in R, then difference the four-parameter objective.
+#[test]
+fn long_un_ar1_likelihood_and_saved_cases() {
+    long_kronecker(
+        "UN_AR1",
+        40492.0696919024,
+        [
+            1.16746167409238,
+            0.444444935873620,
+            1.40027177063960,
+            0.623408103558013,
+        ],
+        [
+            0.023866042351557,
+            0.016460951158149,
+            0.028438819192814,
+            0.006192808386236,
+        ],
+    );
+}
+
+fn long_kronecker(kind: &str, objective: f64, estimates: [f64; 4], errors: [f64; 4]) {
+    use std::fmt::Write;
+    let mut rows = Vec::new();
+    let mut ends = [0.0; 2];
+    let mut means = [0.0; 2];
+    for id in 1..=8 {
+        for wave in 1..=1001 {
+            let (s, j) = (id as f64, wave as f64);
+            let a = (41.0 * s + 1.41 * j).sin() + (0.11 * s + 0.312 * j).cos();
+            let b = (31.0 * s + 1.119 * j).sin() + (0.16 * s + 0.869 * j).cos();
+            let y = [
+                a + 0.5 * (2.0 * s).sin(),
+                2.0 + 0.4 * a + b + 0.6 * (3.0 * s).cos(),
+            ];
+            for k in 0..2 {
+                means[k] += y[k] / 8008.0;
+                if wave == 1 || wave == 1001 {
+                    ends[k] += y[k] / 8.0;
+                }
+                rows.push((id, wave, k, y[k]));
+            }
+        }
+    }
+    rows.sort_by_key(|&(id, wave, k, _)| (k, 1002 - wave, id));
+    let mut data = String::from("DATA LIST FREE /id wave kind y.\nBEGIN DATA.\n");
+    for &(id, wave, k, y) in &rows {
+        writeln!(data, "{id} {wave} {} {y}", k + 1).unwrap();
+    }
+    data.push_str("END DATA.\nVARIABLE LEVEL kind (NOMINAL).\n");
+    if kind == "UN_AR1" {
+        let rho = estimates[3];
+        for k in 0..2 {
+            means[k] = (1001.0 * (1.0 - rho) * means[k] + rho * ends[k])
+                / (1001.0 * (1.0 - rho) + 2.0 * rho);
+        }
+    }
+    let mixed = format!(
+        "MIXED y BY kind /FIXED=kind /REPEATED=wave | SUBJECT(id) KRONECKER(kind) COVTYPE({kind})
+         /CRITERIA PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=PRED(fit) RESID(err)."
+    );
+    let genlinmixed = format!("GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave KRONECKER_MEASURES=kind
+         COVARIANCE_TYPE={kind} /FIELDS TARGET=y /FIXED EFFECTS=kind /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE)
+         /SAVE PREDICTED_VALUES(fit) PEARSON_RESIDUALS(err).");
     for (pseudo, command) in [(false, mixed), (true, genlinmixed)] {
         let (engine, tables) = run(&format!("{data}{command}"));
         assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
@@ -2609,7 +2646,7 @@ fn long_un_cs_likelihood_and_saved_cases() {
             "-2 Restricted Log Likelihood"
         };
         let value = cell(&tables, "Information Criteria", ll, "Value").unwrap();
-        assert!((value - 45554.5534849331).abs() < 1e-7, "{value}");
+        assert!((value - objective).abs() < 1e-7, "{value}");
         let cov = crate::common::table(&tables, "Estimates of Covariance Parameters");
         assert_eq!(cov.rows.len(), 4);
         for (i, row) in cov.rows.iter().enumerate() {
@@ -4141,7 +4178,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         "COVTYPE(SP_POWER) SPCOORDS(id x)",
         "COVTYPE(SP_EXPONENTIAL) SPCOORDS(id x)",
         "COVTYPE(SP_GAUSSIAN) SPCOORDS(id)",
-        "KRONECKER(item) COVTYPE(UN_AR1)",
+        "KRONECKER(item) COVTYPE(UN_UN)",
     ] {
         let source = format!(
             "{}MIXED y WITH x /FIXED=x /REPEATED=id | SUBJECT(one) {structure}.",
@@ -4161,7 +4198,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         );
         assert!(
             message.contains(
-                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable"
+                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable"
             ),
             "{message}"
         );

@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS, CSR, UN_CS and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR, UN_AR1, UN_CS and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -344,7 +344,7 @@ impl Block {
         let group = match covtype {
             CovType::Vc => effect_of,
             CovType::Id => vec![0; dim],
-            CovType::UnCs => Vec::new(),
+            CovType::UnAr1 | CovType::UnCs => Vec::new(),
             _ => (0..dim).collect(),
         };
         let t = dim;
@@ -407,8 +407,9 @@ impl Block {
             d2[0][1] = true;
             d2[1][0] = true;
             d2[1][1] = !matches!(covtype, CovType::SpLin | CovType::SpLinl);
-        } else if covtype == CovType::UnCs {
-            // Every U entry multiplies rho between distinct repeated levels.
+        } else if matches!(covtype, CovType::UnAr1 | CovType::UnCs) {
+            // Each U entry can multiply rho. Only AR lags of two or more curve in rho.
+            d2[count - 1][count - 1] = covtype == CovType::UnAr1 && second >= 3;
             d2[count - 1][..count - 1].fill(true);
             for row in &mut d2[..count - 1] {
                 row[count - 1] = true;
@@ -3902,12 +3903,12 @@ impl Engine {
                     let (subject, types) = if glmm.is_some() {
                         (
                             "REPEATED_MEASURES",
-                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
                         )
                     } else {
                         (
                             "REPEATED",
-                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
+                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
                         )
                     };
                     return Err(Error(format!(

@@ -3,10 +3,8 @@
 //! Eliminate their normalized mean with pivot P = (A + m C)[S,S]. The remaining
 //! waves again share one C, even if they have different sets of observations.
 
-mod range;
-
-use self::range::{Fast, Scalar, Sum};
-use super::{Dual, Scaled, exponent, scale, scaled_sum};
+use super::range::{Fast, Scalar, Sum};
+use super::{Dual, Scaled, exponent, scale};
 use crate::mixed::Block;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
@@ -33,12 +31,12 @@ pub(super) struct Factor {
     patterns: Vec<Pattern>,
     pivots: Pivots,
     th: Vec<f64>,
-    units: Vec<i32>,
-    row_units: Vec<i32>,
+    units: Vec<i64>,
+    row_units: Vec<i64>,
     pub(super) logdet: f64,
 }
 
-fn index(i: usize, j: usize) -> usize {
+pub(super) fn index(i: usize, j: usize) -> usize {
     let a = i.max(j);
     a * (a + 1) / 2 + i.min(j)
 }
@@ -75,7 +73,7 @@ fn quotient<T: Scalar>(x: Dual<T>, y: Dual<T>, v: T) -> Dual<T> {
 }
 
 // The determinant can be smaller than the rounding error in either product.
-fn minor<T: Scalar>(a: T, b: T, c: T, d: T) -> T {
+pub(super) fn minor<T: Scalar>(a: T, b: T, c: T, d: T) -> T {
     let [x, lo] = a.split(d);
     let [y, err] = b.split(c);
     (x - y) + (lo - err)
@@ -182,7 +180,7 @@ impl Factor {
         let width = block.dim / block.second;
         // U = D H D. Hold D fixed while differentiating, with one power of two per level.
         let powers: Vec<_> = (0..width)
-            .map(|k| exponent(th[index(k, k)].sqrt()))
+            .map(|k| i64::from(exponent(th[index(k, k)].sqrt())))
             .collect();
         let mut observed = vec![false; width];
         for &i in &order {
@@ -200,7 +198,7 @@ impl Factor {
             }
         }
         let row_units: Vec<_> = order.iter().map(|&i| powers[first(i)]).collect();
-        let log_d: f64 = row_units.iter().map(|&e| f64::from(e)).sum();
+        let log_d: f64 = row_units.iter().map(|&e| e as f64).sum();
         let (log, pivots) =
             match eliminate::<Fast>(width, &patterns, &th, &units, None, None, false) {
                 Some((log, pivots)) => (log.v.0, Pivots::Fast(pivots)),
@@ -303,19 +301,19 @@ impl Factor {
         // allow a mean and a contrast correction per mantissa of input range.
         let mut rhs: Vec<_> = w.iter().map(|&v| vec![v]).collect();
         let mut result: Vec<_> = dx.iter().map(|&v| vec![v]).collect();
-        let mut gap = if weak { -exponent(rho) } else { 0 };
+        let mut gap = if weak { -i64::from(exponent(rho)) } else { 0 };
         if refine {
             let mut powers = w
                 .iter()
                 .zip(&self.row_units)
                 .filter(|(x, _)| !x.is_zero())
-                .map(|(&x, &unit)| exponent(x.0) + x.1 - unit);
+                .map(|(&x, &unit)| i64::from(exponent(x.0)) + x.1 - unit);
             if let Some(first) = powers.next() {
                 let (lo, hi) = powers.fold((first, first), |(lo, hi), e| (lo.min(e), hi.max(e)));
                 gap += 2 * (hi - lo);
             }
         }
-        let passes = 2 + gap / f64::MANTISSA_DIGITS as i32;
+        let passes = 2 + gap / i64::from(f64::MANTISSA_DIGITS);
         for _ in 0..passes {
             let mut columns = vec![Vec::new(); self.width];
             for p in &self.patterns {
@@ -640,7 +638,7 @@ fn eliminate<T: Scalar>(
     width: usize,
     patterns: &[Pattern],
     th: &[f64],
-    units: &[i32],
+    units: &[i64],
     s: Option<usize>,
     t: Option<usize>,
     product: bool,
@@ -900,7 +898,7 @@ mod tests {
     };
     use statscraft_syntax::CovType;
 
-    fn model(waves: usize) -> Model {
+    fn model(kind: CovType, waves: usize) -> Model {
         let mut levels = Vec::new();
         let mut group = Vec::new();
         for i in 0..waves {
@@ -921,8 +919,8 @@ mod tests {
             p: 2,
             ml: false,
             blocks: vec![
-                Block::new(CovType::UnCs, waves, vec![], 0, waves),
-                Block::new(CovType::UnCs, 3 * waves, vec![], 2, waves),
+                Block::new(kind, waves, vec![], 0, waves),
+                Block::new(kind, 3 * waves, vec![], 2, waves),
                 Block::new(CovType::Id, 1, vec![], 9, 1),
             ],
             residuals: 2,
@@ -958,7 +956,7 @@ mod tests {
 
     fn series(th: &[f64], weights: Vec<f64>, levels: Vec<usize>) -> Long {
         let m = 2048;
-        let mut data = model(m);
+        let mut data = model(CovType::UnCs, m);
         let width = 1 + levels.iter().max().unwrap() / m;
         data.blocks[0] = Block::new(CovType::UnCs, width * m, vec![], 0, m);
         data.residual_group.fill(0);
@@ -1889,11 +1887,52 @@ mod tests {
 
     #[test]
     fn incomplete_weighted_blocks_match_dense_cholesky() {
-        let model = model(8);
+        check_dense(CovType::UnCs);
+    }
+
+    #[test]
+    fn un_ar1_incomplete_weighted_blocks_match_dense_cholesky() {
+        check_dense(CovType::UnAr1);
+    }
+
+    #[test]
+    fn un_ar1_extreme_weights_preserve_products_and_solves() {
+        let n = 1001;
+        let mut data = model(CovType::UnAr1, n);
+        data.residual_group.fill(0);
+        data.blocks[0] = Block::new(CovType::UnAr1, 2 * n, vec![], 0, n);
+        data.repeated = Some((vec![0; 2 * n], (0..2 * n).collect()));
+        let (large, small) = (2f64.powi(1000), 2f64.powi(-1000));
+        data.g = (0..2 * n)
+            .map(|i| if i < n { large } else { small })
+            .collect();
+        let cases: Vec<_> = (0..2 * n).rev().collect();
+        let mut v = vec![0.0; 2 * n];
+        v[0] = f64::from_bits(1);
+        v[n] = 1e308;
+        let identity = Long::new(&data, &[large, 0.0, small, 0.0], &cases).unwrap();
+        assert_eq!(identity.solve(&v), v);
+        assert_eq!(identity.times(What::Value, &v), v);
+        let ar = Long::new(&data, &[large, 0.25, small, -0.5], &cases).unwrap();
+        v.fill(0.0);
+        v[n] = 1.0;
+        let y = ar.times(What::Value, &v);
+        relative(y[1], -0.125);
+        relative(y[n + 2], 0.25);
+        let x = ar.solve(&v);
+        relative(x[1], -0.125 / (0.75 * 0.9375));
+        relative(x[n], 1.0 / (0.75 * 0.9375));
+        relative(ar.trace(What::D1(0)), n as f64 / 0.9375 / large);
+        relative(ar.trace(What::D1(2)), n as f64 / 0.9375 / small);
+    }
+
+    fn check_dense(kind: CovType) {
+        let model = model(kind, 8);
         let cases: Vec<_> = model.groups[0]
             .iter()
             .copied()
             .filter(|&i| model.residual_group[i] == 1)
+            .filter(|&i| kind != CovType::UnAr1 || model.repeated.as_ref().unwrap().1[i] % 8 != 3)
             .collect();
         let w: Vec<_> = cases.iter().map(|&i| model.y[i]).collect();
         for rho in [-0.16, 0.0, 0.42, 0.9999] {
@@ -2105,7 +2144,16 @@ mod tests {
 
     #[test]
     fn long_grouped_blocks_and_shared_random_effect_have_the_profile_hessian() {
-        let mut model = model(900);
+        check_profile(CovType::UnCs);
+    }
+
+    #[test]
+    fn un_ar1_grouped_blocks_and_shared_random_effect_have_the_profile_hessian() {
+        check_profile(CovType::UnAr1);
+    }
+
+    fn check_profile(kind: CovType) {
+        let mut model = model(kind, 900);
         let th = [0.6, -0.12, 1.3, -0.05, 1.1, 0.13, 0.09, 2.1, 0.15, 0.2];
         for ml in [true, false] {
             model.ml = ml;

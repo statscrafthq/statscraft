@@ -17,6 +17,7 @@
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
 //!   of the normal equations. The determinant and traces remain in the original basis.
+//! - UN_AR1 processes observed outcomes in wave order in un_ar1.rs.
 //! - UN_CS eliminates observed sets of first-factor levels in un_cs.rs.
 //!
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
@@ -26,10 +27,12 @@
 //! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
 
 use super::{Dual, Model, Num, What, distance, seeded};
-use crate::correlations::{exponent, scale};
+use crate::correlations::exponent;
 use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
+mod range;
+mod un_ar1;
 mod un_cs;
 
 /// ID, DIAG and VC link no two cases and need no structured solver.
@@ -40,6 +43,7 @@ pub(super) fn structured(covtype: CovType) -> bool {
             | CovType::Arma11
             | CovType::Cs
             | CovType::Csr
+            | CovType::UnAr1
             | CovType::UnCs
             | CovType::SpExp
             | CovType::SpPow
@@ -172,12 +176,20 @@ pub(super) fn nearest(coords: &[Vec<f64>], cases: &[usize], unit: f64, near: &mu
 
 // Keep the binary exponent separate until the final product or quotient.
 #[derive(Clone, Copy)]
-struct Scaled(f64, i32);
+struct Scaled(f64, i64);
+
+// A long gap can put the exponent of rho^gap outside i32. Only narrow
+// when converting to f64, where even the largest mantissa must underflow.
+fn scale(value: f64, shift: impl Into<i64>) -> f64 {
+    let shift = shift.into();
+    let span = i64::from(f64::MAX_EXP - f64::MIN_EXP) + i64::from(f64::MANTISSA_DIGITS) + 1;
+    crate::correlations::scale(value, shift.clamp(-span, span) as i32)
+}
 
 impl Scaled {
     fn new(x: f64) -> Self {
         let e = exponent(x);
-        Self(scale(x, -e), e)
+        Self(scale(x, -e), i64::from(e))
     }
 
     fn times(self, x: f64) -> Self {
@@ -201,16 +213,16 @@ impl Scaled {
         Self(self.value(-e) + other.value(-e), e)
     }
 
-    fn value(self, shift: i32) -> f64 {
-        scale(self.0, self.1 + shift)
+    fn value(self, shift: impl Into<i64>) -> f64 {
+        scale(self.0, self.1 + shift.into())
     }
 
     // Linearity lets us process entries that would underflow in a separate pass.
-    fn pass(inputs: &mut [Self], w: &mut [f64], resolution: f64) -> Option<i32> {
+    fn pass(inputs: &mut [Self], w: &mut [f64], resolution: f64) -> Option<i64> {
         let e = inputs.iter().filter(|x| x.0 != 0.0).map(|x| x.1).max()?;
-        let half = f64::MAX_EXP / 2;
+        let half = i64::from(f64::MAX_EXP / 2);
         // Even a subnormal mantissa at the largest exponent must clear this pass.
-        let lower = exponent(resolution) + f64::MANTISSA_DIGITS as i32;
+        let lower = i64::from(exponent(resolution)) + i64::from(f64::MANTISSA_DIGITS);
         let shift = e - e.clamp(lower.max(-half), half);
         for (x, y) in inputs.iter_mut().zip(w) {
             *y = x.value(-shift);
@@ -310,6 +322,34 @@ fn tri_times<T: Num>(diag: &[T], off: &[T], v: &[T]) -> Vec<T> {
         .collect()
 }
 
+enum Kronecker {
+    Ar(un_ar1::Factor),
+    Cs(un_cs::Factor),
+}
+
+impl Kronecker {
+    fn solve(&self, w: &[Scaled]) -> Vec<Scaled> {
+        match self {
+            Self::Ar(f) => f.solve(w),
+            Self::Cs(f) => f.solve(w),
+        }
+    }
+
+    fn times(&self, w: &[Scaled], s: Option<usize>, t: Option<usize>) -> Vec<Scaled> {
+        match self {
+            Self::Ar(f) => f.times(w, s, t),
+            Self::Cs(f) => f.times(w, s, t),
+        }
+    }
+
+    fn trace(&self, s: usize, t: Option<usize>, product: bool) -> f64 {
+        match self {
+            Self::Ar(f) => f.trace(s, t, product),
+            Self::Cs(f) => f.trace(s, t, product),
+        }
+    }
+}
+
 /// The residual block of one long REPEATED subject.
 pub(super) struct Long {
     covtype: CovType,
@@ -320,7 +360,7 @@ pub(super) struct Long {
     gaps: Vec<usize>,
     /// Successive spatial correlations and their first and second parameter derivatives.
     transitions: Vec<Option<Transition>>,
-    un_cs: Option<un_cs::Factor>,
+    kron: Option<Kronecker>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
     start: usize,
@@ -336,10 +376,14 @@ impl Long {
         let block = model.residual_block(cases[0]);
         let (_, level) = model.repeated.as_ref()?;
         let th = th[block.start..block.start + block.count].to_vec();
-        let mut un_cs = None;
+        let mut kron = None;
         let (order, gaps, transitions) = if block.covtype == CovType::UnCs {
             let (order, factor) = un_cs::Factor::new(block, &th, cases, level)?;
-            un_cs = Some(factor);
+            kron = Some(Kronecker::Cs(factor));
+            (order, Vec::new(), Vec::new())
+        } else if block.covtype == CovType::UnAr1 {
+            let (order, factor) = un_ar1::Factor::new(block, &th, cases, level)?;
+            kron = Some(Kronecker::Ar(factor));
             (order, Vec::new(), Vec::new())
         } else if block.covtype.is_spatial() {
             let order = coordinate_order(&model.coords, cases);
@@ -370,7 +414,7 @@ impl Long {
             root_g,
             gaps,
             transitions,
-            un_cs,
+            kron,
             th,
             start: block.start,
             t: [Vec::new(), Vec::new()],
@@ -395,7 +439,10 @@ impl Long {
         let at = |k: usize| self.th[k];
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
-            CovType::UnCs => self.un_cs.as_ref()?.logdet,
+            CovType::UnAr1 | CovType::UnCs => match self.kron.as_ref()? {
+                Kronecker::Ar(f) => f.logdet,
+                Kronecker::Cs(f) => f.logdet,
+            },
             CovType::SpExp | CovType::SpPow => {
                 // The temporary diagonal stays constant when differentiating.
                 self.log_s(&seeded(&self.th, None, None)).v
@@ -460,7 +507,7 @@ impl Long {
         if self.covtype == CovType::Cs {
             let e = exponent(v.max(r.abs()));
             let row = scale(r, -e).mul_add(m, scale(v, -e));
-            (Scaled::new(v), Scaled::new(r), Scaled(row, e))
+            (Scaled::new(v), Scaled::new(r), Scaled(row, i64::from(e)))
         } else {
             let Scaled(a, e) = Scaled::new(v);
             let Scaled(b, f) = Scaled::new(r);
@@ -481,7 +528,7 @@ impl Long {
             let da = v.a + m * r.a;
             let db = v.b + m * r.b;
             Dual {
-                v: n * v.v.ln() + (row.ln() + f64::from(e) * std::f64::consts::LN_2),
+                v: n * v.v.ln() + (row.ln() + e as f64 * std::f64::consts::LN_2),
                 a: n * v.a / v.v + scale(da / row, -e),
                 b: n * v.b / v.v + scale(db / row, -e),
                 ab: -n * v.a * v.b / v.v / v.v - scale(da * db / row / row, -2 * e),
@@ -574,7 +621,7 @@ impl Long {
         &self,
         v: &[f64],
         inverse: bool,
-        un_cs: impl FnOnce(&un_cs::Factor, &[Scaled]) -> Vec<Scaled>,
+        kron: impl FnOnce(&Kronecker, &[Scaled]) -> Vec<Scaled>,
         apply: impl Fn(&[f64]) -> Vec<Scaled>,
     ) -> Vec<f64> {
         let weight = |r: f64, x: f64| {
@@ -594,11 +641,11 @@ impl Long {
         let mut out = vec![0.0; v.len()];
         // Keep the entire vector in one expansion. Separately rounded passes
         // can lose a small remainder when their leading terms cancel.
-        if let Some(f) = &self.un_cs {
+        if let Some(f) = &self.kron {
             if inputs.iter().all(|x| x.0 == 0.0) {
                 return out;
             }
-            for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(un_cs(f, &inputs)) {
+            for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(kron(f, &inputs)) {
                 out[a] = weight(r, x.0).value(x.1);
             }
             return out;
@@ -667,7 +714,7 @@ impl Long {
         if self.spatial() {
             return v.iter().map(|x| x / self.th[0]).collect();
         }
-        self.weighted(v, true, un_cs::Factor::solve, |w| match self.covtype {
+        self.weighted(v, true, Kronecker::solve, |w| match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
                 let variance = Scaled::new(self.th[0]);
@@ -783,7 +830,7 @@ impl Long {
 
     /// tr(B^-1 B_s) (D1) or tr(B^-1 B_st) (D2).
     pub(super) fn trace(&self, what: What) -> f64 {
-        if let Some(factor) = &self.un_cs {
+        if let Some(factor) = &self.kron {
             return match self.local(what) {
                 Some((Some(s), t)) => factor.trace(s, t, false),
                 _ => 0.0,
@@ -801,7 +848,7 @@ impl Long {
         let (Some((Some(s), None)), Some((Some(t), None))) = (self.local(s), self.local(t)) else {
             return 0.0;
         };
-        if let Some(factor) = &self.un_cs {
+        if let Some(factor) = &self.kron {
             return factor.trace(s, Some(t), true);
         }
         self.second(s, t) - self.log_s(&seeded(&self.th, Some(s), Some(t))).ab
@@ -868,7 +915,7 @@ mod tests {
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
             transitions: vec![],
-            un_cs: None,
+            kron: None,
             th,
             start: 0,
             t: [vec![], vec![]],

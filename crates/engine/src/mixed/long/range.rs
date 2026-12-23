@@ -7,7 +7,7 @@ use std::ops::{Add, Div, Mul, Sub};
 pub(super) trait Scalar:
     Copy + From<f64> + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Div<Output = Self>
 {
-    fn shifted(x: f64, shift: i32) -> Self;
+    fn shifted(x: f64, shift: i64) -> Self;
     fn scaled(self) -> Scaled;
     fn is_zero(self) -> bool;
     fn abs(self) -> Self;
@@ -150,7 +150,7 @@ impl Scalar for Fast {
         }
         [Self(high), Self(self.0.mul_add(y.0, -high))]
     }
-    fn shifted(x: f64, shift: i32) -> Self {
+    fn shifted(x: f64, shift: i64) -> Self {
         Self::checked(scale(x, shift), x == 0.0)
     }
     fn scaled(self) -> Scaled {
@@ -215,7 +215,7 @@ impl Scalar for Scaled {
         let low = self.0.mul_add(y.0, -high);
         [Self(high, self.1 + y.1), Self(low, self.1 + y.1)]
     }
-    fn shifted(x: f64, shift: i32) -> Self {
+    fn shifted(x: f64, shift: i64) -> Self {
         if x == 0.0 {
             return Self(0.0, 0);
         }
@@ -235,7 +235,7 @@ impl Scalar for Scaled {
         if x.is_normal() {
             x.ln()
         } else {
-            self.0.ln() + f64::from(self.1) * std::f64::consts::LN_2
+            self.0.ln() + self.1 as f64 * std::f64::consts::LN_2
         }
     }
 }
