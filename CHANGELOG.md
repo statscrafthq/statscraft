@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.71.0 (2026-12-23)
+
+MIXED and GENLINMIXED can now fit UN_CS with more than 2000 measurements per subject. You can use this model even when some outcomes are missing from individual waves.
+
 ## 0.70.0 (2026-12-22)
 
 MIXED and GENLINMIXED can now fit SP_POWER with one coordinate for more than 2000 measurements per subject. Both commands keep very small correlation estimates and standard errors and warn when a result falls outside the numeric range.
