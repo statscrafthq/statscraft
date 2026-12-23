@@ -61,19 +61,40 @@ fn reciprocal<T: Scalar>(x: Dual<T>) -> Dual<T> {
     )
 }
 
+// Differentiate x = q y using the known quotient, including when a common
+// wave factor was kept out of the entries to preserve proportional rows.
+fn quotient<T: Scalar>(x: Dual<T>, y: Dual<T>, v: T) -> Dual<T> {
+    let a = (x.a - v * y.a) / y.v;
+    let b = (x.b - v * y.b) / y.v;
+    Dual {
+        v,
+        a,
+        b,
+        ab: (x.ab - v * y.ab - a * y.b - b * y.a) / y.v,
+    }
+}
+
+// The determinant can be smaller than the rounding error in either product.
+fn minor<T: Scalar>(a: T, b: T, c: T, d: T) -> T {
+    let [x, lo] = a.split(d);
+    let [y, err] = b.split(c);
+    (x - y) + (lo - err)
+}
+
 // Symmetric sweep on a single observed pivot, differentiating log |P| and P^-1 together.
-fn invert<T: Scalar>(p: &mut Square<T>) -> Option<Dual<T>> {
+fn invert<T: Scalar>(p: &mut Square<T>, factor: Dual<T>) -> Option<Dual<T>> {
     let zero = Dual::constant(0.0);
-    let mut log = zero;
+    let ln = |d: Dual<T>| {
+        let value = d.v.log();
+        let v = d.v;
+        value
+            .is_finite()
+            .then(|| d.chain(T::from(value), T::from(1.0) / v, T::from(-1.0) / (v * v)))
+    };
+    let mut log = Dual::constant(p.len() as f64).product(ln(factor)?);
     for k in 0..p.len() {
         let d = p[k][k];
-        let value = d.v.log();
-        if !value.is_finite() {
-            return None;
-        }
-        let v = d.v;
-        log = log + d.chain(T::from(value), T::from(1.0) / v, T::from(-1.0) / (v * v));
-        let inv = reciprocal(d);
+        log = log + ln(d)?;
         // Subtract column column' / d from the unswept entries, accumulating -P^-1.
         let mut column = p[k].clone();
         column[k] = Dual::constant(-1.0);
@@ -82,16 +103,24 @@ fn invert<T: Scalar>(p: &mut Square<T>) -> Option<Dual<T>> {
             let (before, tail) = p.split_at_mut(i);
             let row = &mut tail[0];
             row[k] = zero;
-            let ratio = v.product(inv);
+            let ratio = quotient(v, d, v.v / d.v);
+            let update = |j: usize, x: Dual<T>| {
+                let mut next = x - ratio.product(column[j]);
+                if j > k {
+                    next.v = minor(x.v, v.v, column[j].v, d.v) / d.v;
+                }
+                next
+            };
             for (j, other) in before.iter_mut().enumerate() {
-                row[j] = row[j] - ratio.product(column[j]);
+                row[j] = update(j, row[j]);
                 other[i] = row[j];
             }
-            row[i] = row[i] - ratio.product(v);
+            row[i] = update(i, row[i]);
         }
     }
+    let inverse = reciprocal(factor);
     for x in p.iter_mut().flatten() {
-        *x = zero - *x;
+        *x = (zero - *x).product(inverse);
     }
     Some(log)
 }
@@ -132,6 +161,17 @@ impl Factor {
         let mut order = Vec::with_capacity(cases.len());
         let mut patterns = Vec::new();
         for ((_, levels), rows) in by_set {
+            // Earlier eliminations can round proportional rows apart. Test
+            // the original principal minors only for pairs sharing a wave.
+            let u = |i, j| Scaled::new(th[index(i, j)]);
+            for (k, &i) in levels.iter().enumerate() {
+                for &j in &levels[..k] {
+                    let c = u(i, j);
+                    if minor(u(i, i), c, c, u(j, j)).0 <= 0.0 {
+                        return None;
+                    }
+                }
+            }
             let start = order.len();
             order.extend(rows);
             patterns.push(Pattern {
@@ -225,13 +265,16 @@ impl Factor {
         }
     }
 
-    pub(super) fn solve(&self, w: &[f64]) -> Vec<Scaled> {
+    pub(super) fn solve(&self, w: &[Scaled]) -> Vec<Scaled> {
         match &self.pivots {
             Pivots::Wide(p) => self.solve_wide(w, p),
             Pivots::Fast(p) => {
-                let (result, refine) = self.solve_with(w, p);
-                if !refine && result.iter().all(|x| x.0.is_finite()) {
-                    return result;
+                let fast = self.normalize::<Fast>(w);
+                if fast.iter().all(|x| x.0.is_finite()) {
+                    let (result, refine) = self.solve_normalized(fast, p);
+                    if !refine && result.iter().all(|x| x.0.is_finite()) {
+                        return result;
+                    }
                 }
                 let (_, wide) = eliminate::<Scaled>(
                     self.width,
@@ -248,8 +291,8 @@ impl Factor {
         }
     }
 
-    fn solve_wide(&self, w: &[f64], pivots: &[Pivot<Scaled>]) -> Vec<Scaled> {
-        let (mut dx, refine) = self.solve_with(w, pivots);
+    fn solve_wide(&self, w: &[Scaled], pivots: &[Pivot<Scaled>]) -> Vec<Scaled> {
+        let (mut dx, refine) = self.solve_normalized(self.normalize(w), pivots);
         let rho = self.th[self.th.len() - 1];
         let weak = self.patterns.len() > 1 && rho != 0.0 && weak_waves(&self.patterns, rho);
         if !refine && !weak {
@@ -258,15 +301,15 @@ impl Factor {
         // Carry the residual and solution as sums of parts. On overlapping
         // patterns allow for the gap from rho to rho^2. When outcomes cancel,
         // allow a mean and a contrast correction per mantissa of input range.
-        let mut rhs: Vec<_> = w.iter().map(|&v| vec![Scaled::from(v)]).collect();
+        let mut rhs: Vec<_> = w.iter().map(|&v| vec![v]).collect();
         let mut result: Vec<_> = dx.iter().map(|&v| vec![v]).collect();
         let mut gap = if weak { -exponent(rho) } else { 0 };
         if refine {
             let mut powers = w
                 .iter()
                 .zip(&self.row_units)
-                .filter(|(x, _)| **x != 0.0)
-                .map(|(&x, &unit)| exponent(x) - unit);
+                .filter(|(x, _)| !x.is_zero())
+                .map(|(&x, &unit)| exponent(x.0) + x.1 - unit);
             if let Some(first) = powers.next() {
                 let (lo, hi) = powers.fold((first, first), |(lo, hi), e| (lo.min(e), hi.max(e)));
                 gap += 2 * (hi - lo);
@@ -320,13 +363,12 @@ impl Factor {
             .collect()
     }
 
-    fn solve_with<T: Scalar>(&self, input: &[f64], pivots: &[Pivot<T>]) -> (Vec<Scaled>, bool) {
-        let w: Vec<_> = input
+    fn normalize<T: Scalar>(&self, input: &[Scaled]) -> Vec<T> {
+        input
             .iter()
             .zip(&self.row_units)
-            .map(|(&x, &e)| T::shifted(x, -e))
-            .collect();
-        self.solve_normalized(w, pivots)
+            .map(|(&x, &e)| T::shifted(x.0, x.1 - e))
+            .collect()
     }
 
     fn solve_normalized<T: Scalar>(&self, w: Vec<T>, pivots: &[Pivot<T>]) -> (Vec<Scaled>, bool) {
@@ -500,35 +542,31 @@ impl Factor {
         (result, refine)
     }
 
-    pub(super) fn times(
-        &self,
-        th: &[f64],
-        w: &[f64],
-        s: Option<usize>,
-        t: Option<usize>,
-    ) -> Vec<Scaled> {
-        let rate = th.len() - 1;
+    pub(super) fn times(&self, w: &[Scaled], s: Option<usize>, t: Option<usize>) -> Vec<Scaled> {
+        let rate = self.th.len() - 1;
         let (parameter, off_only) = match (s, t) {
             (Some(i), Some(j)) if (i == rate) != (j == rate) => (Some(i.min(j)), true),
             (_, Some(_)) => return vec![Scaled::new(0.0); w.len()],
             (Some(i), None) if i == rate => (None, true),
             _ => (s, false),
         };
-        let result = self.multiply::<Fast>(th, w, parameter, off_only);
-        if result.iter().all(|x| x.0.is_finite()) {
-            result
-        } else {
-            self.multiply::<Scaled>(th, w, parameter, off_only)
+        let fast: Vec<_> = w.iter().map(|x| Fast::shifted(x.0, x.1)).collect();
+        if fast.iter().all(|v| v.0.is_finite()) {
+            let result = self.multiply(&fast, parameter, off_only);
+            if result.iter().all(|x| x.0.is_finite()) {
+                return result;
+            }
         }
+        self.multiply(w, parameter, off_only)
     }
 
     fn multiply<T: Scalar>(
         &self,
-        th: &[f64],
-        w: &[f64],
+        w: &[T],
         parameter: Option<usize>,
         off_only: bool,
     ) -> Vec<Scaled> {
+        let th = &self.th;
         let coefficient = |i, j| match parameter {
             Some(k) => (index(i, j) == k).then_some(T::from(1.0)),
             None => Some(T::from(th[index(i, j)])),
@@ -547,7 +585,7 @@ impl Factor {
             let mut columns = vec![Sum::new(); self.width];
             for p in &self.patterns {
                 for (&k, &x) in p.levels.iter().cycle().zip(&w[p.rows.clone()]) {
-                    columns[k].add(T::from(x));
+                    columns[k].add(x);
                 }
             }
             for (j, column) in columns.iter().enumerate() {
@@ -575,7 +613,7 @@ impl Factor {
                         .levels
                         .iter()
                         .zip(row)
-                        .filter_map(|(&j, &x)| Some((coefficient(i, j)?, T::from(x))));
+                        .filter_map(|(&j, &x)| Some((coefficient(i, j)?, x)));
                     if let Some(v) = T::compact(terms.clone(), &local, &common[i]) {
                         out.push(v.scaled());
                         continue;
@@ -627,7 +665,12 @@ fn eliminate<T: Scalar>(
         x
     };
     let u = |i, j| at(index(i, j));
-    let a = |i, j| entry(u(i, j).product(Dual::constant(1.0) - rho));
+    let difference = Dual::constant(1.0) - rho;
+    let a = |i, j| entry(u(i, j).product(difference));
+    let normalized = |i, j, h| {
+        let x = u(i, j);
+        quotient(entry(x.product(h)), entry(h), x.v)
+    };
     let between = |i, j| entry(u(i, j).product(rho));
     let mut c: Square<T> = (0..width)
         .map(|i| (0..width).map(|j| between(i, j)).collect())
@@ -673,7 +716,12 @@ fn eliminate<T: Scalar>(
         let m = Dual::constant(count);
         let mut contrast: Square<T> = levels
             .iter()
-            .map(|&i| levels.iter().map(|&j| a(i, j)).collect())
+            .map(|&i| {
+                levels
+                    .iter()
+                    .map(|&j| normalized(i, j, difference))
+                    .collect()
+            })
             .collect();
         let common = rho.chain(
             T::from(th[rate].mul_add(count - 1.0, 1.0)),
@@ -687,7 +735,7 @@ fn eliminate<T: Scalar>(
                     .iter()
                     .map(|&j| {
                         if r == 0 {
-                            entry(u(i, j).product(common))
+                            normalized(i, j, common)
                         } else if let Some(e) = &residual {
                             // Use the row with more previous observations for both triangles.
                             let (i, j) = if counts[i] < counts[j] {
@@ -706,9 +754,15 @@ fn eliminate<T: Scalar>(
             })
             .collect();
         if count > 1.0 {
-            log = log + Dual::constant(count - 1.0).product(invert(&mut contrast)?);
+            log = log
+                + Dual::constant(count - 1.0).product(invert(&mut contrast, entry(difference))?);
         }
-        log = log + invert(&mut mean)?;
+        let factor = if r == 0 {
+            entry(common)
+        } else {
+            Dual::constant(1.0)
+        };
+        log = log + invert(&mut mean, factor)?;
         let mut gain = Vec::new();
         if r + 1 < patterns.len() || s.is_none() || off {
             for (i, row) in c.iter().enumerate() {
@@ -898,6 +952,10 @@ mod tests {
         assert!(y != 0.0 && (x / y - 1.0).abs() < 2e-11, "{x:e} vs {y:e}");
     }
 
+    fn scaled(w: &[f64]) -> Vec<Scaled> {
+        w.iter().copied().map(Scaled::new).collect()
+    }
+
     fn series(th: &[f64], weights: Vec<f64>, levels: Vec<usize>) -> Long {
         let m = 2048;
         let mut data = model(m);
@@ -907,6 +965,104 @@ mod tests {
         data.repeated = Some((vec![0; levels.len()], levels));
         data.g = weights;
         Long::new(&data, th, &(0..data.g.len()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn observed_sweep_distinguishes_proportional_rows_from_adjacent_pivots() {
+        let n = 1001;
+        let block = Block::new(CovType::UnCs, 2 * n, vec![], 0, n);
+        let levels: Vec<_> = (0..2 * n).collect();
+        for (x, y) in [(7.0, 7.0), (7.0, -3.0), (-3.0, 7.0), (9.0, 17.0)] {
+            for (i, j) in [(0, 0), (-400, 400), (430, -360)] {
+                let a = scale(x * x, 2 * i);
+                let b = scale(x * y, i + j);
+                let d = scale(y * y, 2 * j);
+                for rho in [0.0, 0.05, 0.5, -0.0007] {
+                    let factor = |v| Factor::new(&block, &[a, b, v, rho], &levels, &levels);
+                    assert!(factor(d).is_none(), "{a} {b} {d} {rho}");
+                    assert!(factor(d.next_down()).is_none());
+                    let (_, f) = factor(d.next_up()).expect("positive neighboring pivot");
+                    let gap = d.next_up() - d;
+                    let waves = (n - 1) as f64;
+                    let log = waves * (-rho).ln_1p() + (waves * rho).ln_1p();
+                    relative(f.logdet, n as f64 * (a.ln() + gap.ln()) + 2.0 * log);
+                    relative(f.trace(2, None, false), n as f64 / gap);
+                    relative(
+                        f.trace(0, Some(2), true),
+                        n as f64 * (b / (a * gap)).powi(2),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn proportional_pair_remains_singular_after_sweeping_another_outcome() {
+        let n = 1001;
+        let block = Block::new(CovType::UnCs, 3 * n, vec![], 0, n);
+        let levels: Vec<_> = (0..3 * n).collect();
+        let valid = |d| {
+            let th = [3.0, 3.0, 9.0, 5.0, 15.0, d, 0.3];
+            Factor::new(&block, &th, &levels, &levels).is_some()
+        };
+        assert!(!valid(25.0));
+        assert!(!valid(25.0_f64.next_down()));
+        assert!(valid(25.0_f64.next_up()));
+    }
+
+    #[test]
+    fn weighted_product_keeps_cancellations_across_the_exponent_range() {
+        let n = 2048;
+        let rho = scale(1.0, -100);
+        for root in [1.0, 4.0, 0.5] {
+            let mut weights = vec![root * root; n];
+            if root < 1.0 {
+                weights[3..5].fill(scale(1.0, -200));
+            }
+            let b = series(&[1.0, rho], weights, (0..n).collect());
+            let mut w = vec![0.0; n];
+            w[..5].copy_from_slice(&[
+                -scale(root, -600),
+                scale(root, -500),
+                scale(root, -700),
+                scale(root, 1000),
+                -scale(root, 1000),
+            ]);
+            for what in [What::Value, What::D1(0)] {
+                relative(b.times(what, &w)[0], scale(1.0, -800) / root);
+            }
+            w[1] = scale(root, -534);
+            w[2] = -scale(root, -535);
+            w[5] = w[2];
+            w[6] = scale(root, -700);
+            for what in [What::D1(1), What::D2(0, 1)] {
+                relative(b.times(what, &w)[0], scale(1.0, -700) / root);
+            }
+        }
+    }
+
+    #[test]
+    fn weighted_inverse_keeps_cancellations_across_the_exponent_range() {
+        let n = 2048;
+        for (root, sign) in [(1.0, 1.0), (0.25, -1.0)] {
+            let rho = scale(sign, -100);
+            let mut weights = vec![root * root; n];
+            if root < 1.0 {
+                weights[3..5].fill(scale(1.0, 200));
+            }
+            let b = series(&[1.0, rho], weights, (0..n).collect());
+            let mut w = vec![0.0; n];
+            w[..5].copy_from_slice(&[
+                scale(1.0, -600),
+                scale(sign, -500),
+                scale(1.0, -700),
+                scale(1.0, 1000),
+                -scale(1.0, 1000),
+            ]);
+            w[5] = (n - 2) as f64 * w[0];
+            let expected = -rho * w[2] / ((1.0 - rho) * (1.0 + (n - 1) as f64 * rho));
+            relative(b.solve(&w)[0], root * root * expected);
+        }
     }
 
     #[test]
@@ -961,7 +1117,7 @@ mod tests {
             };
             for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.1, 0.1)] {
                 let w: Vec<_> = order.iter().map(|&i| if i < n { a } else { b }).collect();
-                let (y, refine) = f.solve_with(&w, p);
+                let (y, refine) = f.solve_normalized(f.normalize(&scaled(&w)), p);
                 assert!(!refine && y.iter().all(|v| v.0.is_finite()));
             }
         }
@@ -989,7 +1145,7 @@ mod tests {
                 .iter()
                 .map(|&i| f64::from(levels[i] / n == outcome))
                 .collect();
-            let (y, refine) = f.solve_with(&w, p);
+            let (y, refine) = f.solve_normalized(f.normalize(&scaled(&w)), p);
             assert!(!refine && y.iter().all(|v| v.0.is_finite()));
         }
     }
@@ -1545,7 +1701,7 @@ mod tests {
                         .iter()
                         .map(|&i| if i == impulse { 1.0 } else { 0.0 })
                         .collect();
-                    for (&i, x) in order.iter().zip(f.solve(&v)) {
+                    for (&i, x) in order.iter().zip(f.solve(&scaled(&v))) {
                         if i % m == impulse {
                             continue;
                         }
@@ -1662,7 +1818,10 @@ mod tests {
             // The two constant modes have eigenvalues u(1+rho) +/- 2 rho cross.
             let c = 2.0 * rho * cross / u;
             relative(f.logdet, 4.0 * u.ln() + (1.0 - c * c).ln());
-            relative(f.solve(&[1.0; 4])[0].value(0), 1.0 / (u * (1.0 + c)));
+            relative(
+                f.solve(&[Scaled::new(1.0); 4])[0].value(0),
+                1.0 / (u * (1.0 + c)),
+            );
             if rho == 0.0 {
                 assert_eq!(f.trace(3, None, false), 0.0);
             } else {
@@ -1712,7 +1871,7 @@ mod tests {
                     .map(|&i| if i == m { 1.0 } else { 0.0 })
                     .collect();
                 let tail = -rho / ((1.0 - rho) * (1.0 + (b - 1.0) * rho));
-                for (&i, x) in order.iter().zip(f.solve(&rhs)) {
+                for (&i, x) in order.iter().zip(f.solve(&scaled(&rhs))) {
                     let value = if i % m == 0 {
                         1.0 / (1.0 - rho) + tail
                     } else {
@@ -1821,7 +1980,7 @@ mod tests {
                         .iter()
                         .map(|&i| if i < n { 1.0 } else { 0.0 })
                         .collect();
-                    for (&i, x) in order.iter().zip(f.solve(&v)) {
+                    for (&i, x) in order.iter().zip(f.solve(&scaled(&v))) {
                         if i < n {
                             relative(x.value(0), a / d);
                         } else {
@@ -1878,7 +2037,7 @@ mod tests {
                         .iter()
                         .map(|&i| if i < n { 1.0 } else { 0.0 })
                         .collect();
-                    for (&i, x) in order.iter().zip(f.solve(&rhs)) {
+                    for (&i, x) in order.iter().zip(f.solve(&scaled(&rhs))) {
                         let expected = if i < k {
                             1.0 / b + h * h / (a * v)
                         } else if i < n {
@@ -1908,9 +2067,13 @@ mod tests {
         let factor = |rho| Factor::new(&block, &[1.0, rho], &levels, &levels);
         let r = -1.0 / 2050.0;
         let (_, f) = factor(r).unwrap();
-        close(f.solve(&vec![1.0; 2051])[0].value(0), 2_f64.powi(60), 1e-12);
         close(
-            f.times(&[1.0, r], &vec![1.0; 2051], None, None)[0].value(0),
+            f.solve(&vec![Scaled::new(1.0); 2051])[0].value(0),
+            2_f64.powi(60),
+            1e-12,
+        );
+        close(
+            f.times(&vec![Scaled::new(1.0); 2051], None, None)[0].value(0),
             2_f64.powi(-60),
             0.0,
         );
@@ -1926,7 +2089,7 @@ mod tests {
             let (_, f) = Factor::new(&block, &[u, rho], &levels, &levels).unwrap();
             let common = 1.0 + 2002.0 * rho;
             close(
-                f.solve(&vec![0.1; 2003])[0].value(0) * u * common,
+                f.solve(&vec![Scaled::new(0.1); 2003])[0].value(0) * u * common,
                 0.1,
                 1e-12,
             );
@@ -1937,7 +2100,7 @@ mod tests {
         let mut x = vec![0.0; 2003];
         x[0] = 1e100;
         x[1] = 1e-100;
-        assert_eq!(f.solve(&x)[1].value(0), x[1]);
+        assert_eq!(f.solve(&scaled(&x))[1].value(0), x[1]);
     }
 
     #[test]

@@ -574,6 +574,7 @@ impl Long {
         &self,
         v: &[f64],
         inverse: bool,
+        un_cs: impl FnOnce(&un_cs::Factor, &[Scaled]) -> Vec<Scaled>,
         apply: impl Fn(&[f64]) -> Vec<Scaled>,
     ) -> Vec<f64> {
         let weight = |r: f64, x: f64| {
@@ -591,6 +592,17 @@ impl Long {
             .map(|(&a, &r)| weight(r, v[a]))
             .collect();
         let mut out = vec![0.0; v.len()];
+        // Keep the entire vector in one expansion. Separately rounded passes
+        // can lose a small remainder when their leading terms cancel.
+        if let Some(f) = &self.un_cs {
+            if inputs.iter().all(|x| x.0 == 0.0) {
+                return out;
+            }
+            for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(un_cs(f, &inputs)) {
+                out[a] = weight(r, x.0).value(x.1);
+            }
+            return out;
+        }
         let mut w = vec![0.0; v.len()];
         while let Some(shift) = Scaled::pass(&mut inputs, &mut w, f64::MIN_POSITIVE) {
             for ((&a, &r), x) in self.order.iter().zip(&self.root_g).zip(apply(&w)) {
@@ -655,8 +667,7 @@ impl Long {
         if self.spatial() {
             return v.iter().map(|x| x / self.th[0]).collect();
         }
-        self.weighted(v, true, |w| match self.covtype {
-            CovType::UnCs => self.un_cs.as_ref().unwrap().solve(w),
+        self.weighted(v, true, un_cs::Factor::solve, |w| match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
                 let variance = Scaled::new(self.th[0]);
@@ -677,7 +688,7 @@ impl Long {
         if self.spatial() {
             return self.spatial_times(v, s, t);
         }
-        self.weighted(v, false, |w| self.s_times(w, s, t))
+        self.weighted(v, false, |f, w| f.times(w, s, t), |w| self.s_times(w, s, t))
     }
 
     // Differentiate W S W' holding W fixed at the evaluation point. For
@@ -733,7 +744,6 @@ impl Long {
         let variance = Scaled::new(self.th[0]);
         let unit = Scaled::new(1.0);
         match (self.covtype, s, t) {
-            (CovType::UnCs, _, _) => self.un_cs.as_ref().unwrap().times(&self.th, w, s, t),
             (CovType::Cs | CovType::Csr, None, _) => self.compound_apply(w, false, self.th[0]),
             (CovType::Cs, Some(0), None) => w.iter().copied().map(Scaled::new).collect(),
             (CovType::Cs, Some(1), None) => {
