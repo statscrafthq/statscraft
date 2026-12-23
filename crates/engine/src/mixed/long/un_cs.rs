@@ -342,6 +342,8 @@ impl Factor {
         };
         let mut offset = vec![zero; self.width];
         let mut anchor = vec![zero; self.width];
+        let mut observed = vec![0; self.width];
+        let mut previous = 0;
         let mut means = Vec::new();
         let mut out = vec![zero; w.len()];
         let mut sum = Sum::new();
@@ -352,20 +354,20 @@ impl Factor {
             let rows = &w[p.rows.clone()];
             let count = (rows.len() / n) as f64;
             let m = T::from(count);
-            let center: Vec<_> = (0..n)
-                .map(|k| T::total(rows.iter().skip(k).step_by(n).copied()) / m)
-                .collect();
+            let mut center = rows[..n].to_vec();
             let mut low = vec![zero; n];
             let weak = direct(count);
-            if count > 1.0 && !weak {
+            for k in 0..n {
+                let column = rows.iter().skip(k).step_by(n).copied();
+                // A constant design column has exactly zero contrasts, even
+                // when summing and dividing would round its mean.
+                if column.clone().all(|x| (x - center[k]).is_zero()) {
+                    continue;
+                }
+                center[k] = T::total(column.clone()) / m;
                 // A rounded mean error is amplified by 1/(1-rho) on the contrast space.
-                for (k, d) in low.iter_mut().enumerate() {
-                    *d = T::total(
-                        rows.iter()
-                            .skip(k)
-                            .step_by(n)
-                            .flat_map(|&x| [x, zero - center[k]]),
-                    ) / m;
+                if !weak {
+                    low[k] = T::total(column.flat_map(|x| [x, zero - center[k]])) / m;
                 }
             }
             let mean: Vec<_> = p
@@ -373,7 +375,9 @@ impl Factor {
                 .iter()
                 .enumerate()
                 .map(|(k, &i)| {
+                    let delta = center[k] - anchor[i];
                     T::total([center[k], zero - anchor[i], low[k], zero - offset[i]].into_iter())
+                        .check(delta.abs() + low[k].abs() + offset[i].abs(), &mut refine)
                 })
                 .collect();
             let solved = mat_vec(&pivot.mean, &mean, &mut refine);
@@ -403,9 +407,9 @@ impl Factor {
                     for (k, &i) in p.levels.iter().enumerate() {
                         // Subtract a weak common correction directly so it survives at zero inputs.
                         diff[k] = if weak {
-                            (x[k] - anchor[i]) - offset[i]
+                            (x[k] - anchor[i]).combine(zero - offset[i], &mut refine)
                         } else {
-                            (x[k] - center[k]) - low[k]
+                            (x[k] - center[k]).combine(zero - low[k], &mut refine)
                         };
                     }
                     for ((v, row), d) in y.iter_mut().zip(&pivot.contrast).zip(&shift) {
@@ -417,32 +421,44 @@ impl Factor {
                     }
                 }
             }
-            for (x, row) in offset.iter_mut().zip(&pivot.gain) {
-                *x = T::total(
-                    m.split(sum.project(
-                        row.iter().copied().zip(mean.iter().copied()),
-                        zero,
-                        &mut refine,
-                    ))
-                    .into_iter()
-                    .chain([*x]),
-                );
+            if p.rows.end == w.len() {
+                means.push((solved, weak));
+                continue;
             }
-            if count * rho > 1.0 - rho && p.rows.end < w.len() {
+            for (x, row) in offset.iter_mut().zip(&pivot.gain) {
+                let gain = sum.project(
+                    row.iter().copied().zip(mean.iter().copied()),
+                    zero,
+                    &mut refine,
+                );
+                *x = sum.project([(m, gain)].into_iter(), *x, &mut refine);
+            }
+            if count * rho > 1.0 - rho {
                 // On S, I - m G = A P^-1. Keep the small distance to the
                 // current mean so the next pattern can subtract it accurately.
                 for (k, &i) in p.levels.iter().enumerate() {
                     anchor[i] = center[k];
-                    sum.0.clear();
-                    sum.add(low[k]);
-                    for (&j, &x) in p.levels.iter().zip(&solved) {
-                        let u = index(i, j);
-                        for v in x.split(T::shifted(self.th[u], -self.units[u])) {
-                            sum.product(T::from(rho - 1.0), v);
-                        }
+                    // When i occurs in every earlier wave, row i of A P^-1
+                    // is b(previous)/b(previous+count) times the identity row.
+                    if observed[i] == previous {
+                        let q = previous as f64;
+                        let ratio =
+                            T::from(-rho.mul_add(q - 1.0, 1.0) / rho.mul_add(q + count - 1.0, 1.0));
+                        offset[i] =
+                            sum.project([(ratio, mean[k])].into_iter(), low[k], &mut refine);
+                        continue;
                     }
-                    offset[i] = sum.value();
+                    let terms = p.levels.iter().zip(&solved).flat_map(|(&j, &x)| {
+                        let u = index(i, j);
+                        x.split(T::shifted(self.th[u], -self.units[u]))
+                            .map(|v| (T::from(rho - 1.0), v))
+                    });
+                    offset[i] = sum.project(terms, low[k], &mut refine);
                 }
+            }
+            previous += rows.len() / n;
+            for &i in &p.levels {
+                observed[i] += rows.len() / n;
             }
             means.push((solved, weak));
         }
@@ -460,15 +476,17 @@ impl Factor {
                     );
             }
             for ((&k, x), &y) in p.levels.iter().zip(&mut mean).zip(&correction) {
-                *x = *x + y;
-                offset[k] = T::total(m.split(*x).into_iter().chain([offset[k]]));
+                *x = x.combine(y, &mut refine);
+                if p.rows.start != 0 {
+                    offset[k] = sum.project([(m, *x)].into_iter(), offset[k], &mut refine);
+                }
             }
             let add = if weak { correction } else { mean };
             for (x, y) in out[p.rows.clone()]
                 .iter_mut()
                 .zip(add.iter().copied().cycle())
             {
-                *x = *x + y;
+                *x = x.combine(y, &mut refine);
             }
         }
         let result = out
@@ -889,6 +907,110 @@ mod tests {
         data.repeated = Some((vec![0; levels.len()], levels));
         data.g = weights;
         Long::new(&data, th, &(0..data.g.len()).collect::<Vec<_>>()).unwrap()
+    }
+
+    #[test]
+    fn inverse_keeps_the_remainder_after_combining_contrast_and_mean() {
+        let n = 2048;
+        let b = series(&[1.0, 0.5], vec![1.0; n], (0..n).collect());
+        for (middle, power, target) in [(2048.0, -60, 0), (1.0 / 2048.0, -100, 1)] {
+            let mut w = vec![0.0; n];
+            w[..3].copy_from_slice(&[1.0, middle, scale(1.0, power)]);
+            relative(b.solve(&w)[target], -2.0 * w[2] / 2049.0);
+        }
+    }
+
+    #[test]
+    fn inverse_keeps_the_remainder_after_back_substitution() {
+        let n = 2048;
+        // A single shared wave splits the first outcome into two patterns.
+        // The extra outcome is independent, so the first still has the scalar inverse.
+        let levels: Vec<_> = (0..=n).rev().collect();
+        let b = series(&[1.0, 0.0, 1.0, 0.5], vec![1.0; n + 1], levels);
+        let mut w = vec![0.0; n + 1];
+        w[n] = 1.0;
+        w[n - 1] = 2048.0;
+        w[n - 2] = scale(1.0, -60);
+        relative(b.solve(&w)[n], -2.0 * w[n - 2] / 2049.0);
+    }
+
+    #[test]
+    fn inverse_keeps_the_remainder_after_removing_a_pattern_offset() {
+        let n = 2048;
+        for rho in [scale(1.0, -12), -scale(1.0, -12), 1.0_f64.next_down()] {
+            let b = series(&[1.0, 0.0, 1.0, rho], vec![1.0; n + 1], (0..=n).collect());
+            let mut w = vec![rho; n + 1];
+            w[0] = 1.0;
+            w[n - 2] = 2.0 * rho;
+            w[n - 1] = scale(1.0, -80);
+            w[n] = 0.0;
+            let expected = -rho * w[n - 1] / ((1.0 - rho) * rho.mul_add((n - 1) as f64, 1.0));
+            relative(b.solve(&w)[1], expected);
+        }
+    }
+
+    #[test]
+    fn constant_design_columns_stay_on_the_ordinary_solve() {
+        let n = 2048;
+        let levels: Vec<_> = (0..n + 3).collect();
+        let block = Block::new(CovType::UnCs, 2 * n, vec![], 0, n);
+        for rho in [0.0, -0.0004, 0.5, 1.0_f64.next_down()] {
+            let (order, f) = Factor::new(&block, &[1.0, 0.3, 1.3, rho], &levels, &levels).unwrap();
+            let Pivots::Fast(p) = &f.pivots else {
+                panic!("ordinary pivots expected");
+            };
+            for (a, b) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (0.1, 0.1)] {
+                let w: Vec<_> = order.iter().map(|&i| if i < n { a } else { b }).collect();
+                let (y, refine) = f.solve_with(&w, p);
+                assert!(!refine && y.iter().all(|v| v.0.is_finite()));
+            }
+        }
+    }
+
+    #[test]
+    fn indicator_columns_keep_exact_anchor_zeros_on_overlapping_patterns() {
+        let n = 1001;
+        let levels: Vec<_> = (0..n)
+            .flat_map(|i| {
+                (0..3)
+                    .filter(move |&j| (i + j) % 4 != 0)
+                    .map(move |j| j * n + i)
+            })
+            .collect();
+        let cases: Vec<_> = (0..levels.len()).collect();
+        let block = Block::new(CovType::UnCs, 3 * n, vec![], 0, n);
+        let th = [1.0, 0.3, 1.3, 0.4, 0.1, 1.2, 0.5];
+        let (order, f) = Factor::new(&block, &th, &cases, &levels).unwrap();
+        let Pivots::Fast(p) = &f.pivots else {
+            panic!("ordinary pivots expected");
+        };
+        for outcome in 0..3 {
+            let w: Vec<_> = order
+                .iter()
+                .map(|&i| f64::from(levels[i] / n == outcome))
+                .collect();
+            let (y, refine) = f.solve_with(&w, p);
+            assert!(!refine && y.iter().all(|v| v.0.is_finite()));
+        }
+    }
+
+    #[test]
+    fn inverse_keeps_small_weighted_wave_remainders() {
+        let n = 2048;
+        let levels: Vec<_> = (0..n).map(|k| (k * 17) % n).collect();
+        for rho in [0.3, scale(1.0, -12), -scale(1.0, -12)] {
+            let mut weights = vec![1.0; n];
+            weights[0] = 4.0;
+            weights[1] = 0.25;
+            let b = series(&[1.0, rho], weights, levels.clone());
+            // Before the small perturbation the unweighted sum is 1 + (n-1) rho.
+            let mut w = vec![rho; n];
+            w[..4].copy_from_slice(&[rho / 2.0, 2.0, 2.0 * rho, -scale(1.0, -80)]);
+            let expected = -rho * w[3] / ((1.0 - rho) * rho.mul_add((n - 1) as f64, 1.0));
+            let y = b.solve(&w);
+            relative(y[0], 2.0 * expected);
+            relative(y[n - 1], expected);
+        }
     }
 
     #[test]

@@ -12,6 +12,15 @@ pub(super) trait Scalar:
     fn is_zero(self) -> bool;
     fn abs(self) -> Self;
     fn lost(self, magnitude: Self) -> bool;
+    // Refine when cancellation costs at least half the mantissa. A result can
+    // still be nonzero after losing the bits needed by a later subtraction.
+    fn check(self, magnitude: Self, refine: &mut bool) -> Self {
+        *refine |= !magnitude.is_zero() && self.lost(magnitude);
+        self
+    }
+    fn combine(self, y: Self, refine: &mut bool) -> Self {
+        (self + y).check(self.abs() + y.abs(), refine)
+    }
     fn split(self, y: Self) -> [Self; 2];
     fn total(values: impl Iterator<Item = Self>) -> Self;
     fn log(self) -> f64;
@@ -102,7 +111,7 @@ impl Scalar for Fast {
         Self(self.0.abs())
     }
     fn lost(self, magnitude: Self) -> bool {
-        self.0.abs() <= magnitude.0 * f64::EPSILON
+        self.0.abs() <= magnitude.0 * f64::EPSILON.sqrt()
     }
 
     fn compact(
@@ -195,7 +204,7 @@ impl Scalar for Scaled {
         Self(self.0.abs(), self.1)
     }
     fn lost(self, magnitude: Self) -> bool {
-        self.value(-magnitude.1).abs() <= magnitude.0 * f64::EPSILON
+        self.value(-magnitude.1).abs() <= magnitude.0 * f64::EPSILON.sqrt()
     }
 
     fn is_zero(self) -> bool {
@@ -277,8 +286,6 @@ impl<T: Scalar> Sum<T> {
         self.add(hi);
         self.add(lo);
     }
-    // If the result is within the rounding error of the input terms, the
-    // pivot entries themselves can need residual refinement.
     pub(super) fn project(
         &mut self,
         terms: impl Iterator<Item = (T, T)>,
@@ -294,9 +301,7 @@ impl<T: Scalar> Sum<T> {
             self.add(lo);
             magnitude = magnitude + hi.abs();
         }
-        let value = self.value();
-        *refine |= !magnitude.is_zero() && value.lost(magnitude);
-        value
+        self.value().check(magnitude, refine)
     }
 
     pub(super) fn value(&self) -> T {
