@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.73.0 (2026-12-26)
+
+MIXED and GENLINMIXED now accept several SPCOORDS variables for SP_EXPONENTIAL and SP_POWER when each subject with more than 2000 measurements lies exactly on a straight line. Subjects can follow different lines.
+
 ## 0.72.1 (2026-12-26)
 
 MIXED and GENLINMIXED can fit UN_AR1 and UN_CS faster when subjects have different numbers of measurements and at least one has more than 2000.
