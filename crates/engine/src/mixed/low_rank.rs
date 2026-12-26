@@ -706,9 +706,13 @@ impl LowRank {
                 let q_local = match (&part.inv, b1, b2) {
                     (Solver::Dense(inv), Some(b1), Some(b2)) => {
                         let w1 = product(inv, b1);
-                        let w2 = product(inv, b2);
-                        sum += trace_product(&w1, &w2);
-                        cross(&part.e, &product(b1, &product(&w2, &part.e)))
+                        let w2 = if std::ptr::eq(s, t) {
+                            &w1
+                        } else {
+                            &product(inv, b2)
+                        };
+                        sum += trace_product(&w1, w2);
+                        cross(&part.e, &product(b1, &product(w2, &part.e)))
                     }
                     (Solver::Long(long), ..) => {
                         sum += long.trace2(s.what, t.what);
@@ -790,6 +794,36 @@ mod tests {
             unit_residual: false,
             case_blocks: None,
             cases: n as f64,
+        }
+    }
+
+    #[test]
+    fn dense_spatial_trace_pairs_with_a_shared_random_slope() {
+        let n = 8;
+        let mut m = pair(CovType::Ar1, 2001, n, true);
+        m.blocks[1] = Block::new(CovType::SpExp, n, vec![], 2, n);
+        m.blocks[2] = Block::new(CovType::Id, 1, vec![], 4, 1);
+        m.parameter_units.truncate(5);
+        m.coords = (0..2001 + n).map(|i| vec![i as f64]).collect();
+        // At zero AR correlation, rows with zero slope drop out of the spatial trace.
+        for row in &mut m.nz[0][1..2001] {
+            row.clear();
+        }
+        let th = [1.0, 0.0, 1.3, 2.4, 0.6];
+        let cases = &m.groups[0];
+        let lr = m.low_rank(&th, cases).unwrap();
+        assert_eq!(lr.low, [true]);
+        assert!(matches!(lr.parts[1].inv, Solver::Dense(_)));
+        let subset: Vec<_> = std::iter::once(0).chain(2001..2001 + n).collect();
+        let v = |what| m.matrix(&subset, &th, what);
+        let (inv, _) = cholesky_inverse(&v(What::Value)).unwrap();
+        let ds = [2, 3].map(|s| m.derivative(&lr, &th, cases, What::D1(s)));
+        let ws = [2, 3].map(|s| product(&inv, &v(What::D1(s))));
+        for s in 0..2 {
+            for t in s..2 {
+                let expected = trace_product(&ws[s], &ws[t]);
+                assert!((lr.trace2(&ds[s], &ds[t]) - expected).abs() < 1e-10);
+            }
         }
     }
 
