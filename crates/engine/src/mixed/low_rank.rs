@@ -162,6 +162,28 @@ fn inverse_logdet(a: &Matrix) -> Option<(Matrix, f64)> {
 }
 
 impl Model {
+    pub(super) fn prefer_kron(&self, first: usize, rows: usize) -> bool {
+        if !self.long_kron {
+            return false;
+        }
+        let block = self.residual_block(first);
+        let n = rows as f64;
+        let k = block.count as f64;
+        // Group width bounds the active AR state and sizes the CS sweep. Across
+        // distinct wave patterns the sum of their widths is at most n.
+        let w = (block.dim / block.second) as f64;
+        let words = match block.covtype {
+            // Steps with scaled gains, active U and its indices, one parameter copy.
+            CovType::UnAr1 => n * (32.0 + 2.0 * w) + 3.0 * w * w + k,
+            // Two square pivots and a gain per pattern, two copies of theta and units.
+            CovType::UnCs => n * (32.0 + 9.0 * w) + 3.0 * k,
+            _ => return false,
+        };
+        // Compare retained storage with one inverse, and k² differentiated
+        // sweeps (allowing for scaled dual products) with k dense products.
+        words < n * n && 32.0 * k * w * w < n * n
+    }
+
     /// Which RANDOM subcommands go to the low-rank part of a set of cases, and the blocks of B
     /// (places in `cases`): the subcommands with the fewest columns in the set first, until no
     /// block is larger than `LARGEST_GROUP` or every one is low rank (then only REPEATED can
@@ -309,11 +331,18 @@ impl Model {
         let mut k_mat = vec![vec![0.0; q]; q];
         let mut logdet = 0.0;
         let mut parts = Vec::with_capacity(blocks.len());
+        let residual_only = low.iter().all(|&removed| removed);
         for places in blocks {
-            // a long REPEATED subject alone, every RANDOM low rank: its structure as it is
-            let inv = if places.len() > LARGEST_GROUP && self.repeated.is_some() {
-                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
-                let long = Long::new(self, th, &members)?;
+            // A retained RANDOM can make V positive definite even when R is not.
+            let required = places.len() > LARGEST_GROUP && self.repeated.is_some();
+            let long =
+                if required || residual_only && self.prefer_kron(cases[places[0]], places.len()) {
+                    let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                    Long::new(self, th, &members)
+                } else {
+                    None
+                };
+            let inv = if let Some(long) = long {
                 // A random effect can distinguish observations at one position.
                 // Undo the temporary diagonal on each extra observation with a
                 // negative rank-one term. More contrasts than columns leave V singular.
@@ -333,6 +362,8 @@ impl Model {
                 }
                 logdet += long.logdet;
                 Solver::Long(Box::new(long))
+            } else if required {
+                return None;
             } else {
                 let (inv, ld) =
                     cholesky_inverse(&self.base_matrix(th, cases, &places, What::Value, &low))?;
@@ -493,6 +524,18 @@ impl Model {
 }
 
 impl LowRank {
+    pub(super) fn residual_parts(&self) -> Option<impl Iterator<Item = (&[usize], Option<&Long>)>> {
+        self.low.iter().all(|&removed| removed).then(|| {
+            self.parts.iter().map(|part| {
+                let block = match &part.inv {
+                    Solver::Long(long) => Some(long.as_ref()),
+                    Solver::Dense(_) => None,
+                };
+                (part.at.as_slice(), block)
+            })
+        })
+    }
+
     pub(super) fn transform(&self, v: &[f64], shift: f64) -> Vec<f64> {
         let mut out: Vec<_> = v.iter().map(|x| x - shift).collect();
         for part in &self.parts {
@@ -696,5 +739,231 @@ impl LowRank {
             }
         }
         sum
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mixed::{Block, Depth, Inverse};
+
+    fn pair(kind: CovType, first: usize, second: usize, linked: bool) -> Model {
+        let n = first + second;
+        let mut blocks = vec![
+            Block::new(kind, first, vec![], 0, first),
+            Block::new(kind, 2 * second, vec![], 2, second),
+        ];
+        if linked {
+            blocks.push(Block::new(CovType::Id, 1, vec![], 6, 1));
+        }
+        let group: Vec<_> = (0..n).map(|i| usize::from(i >= first)).collect();
+        // One outcome per wave in the second group, with gaps in each outcome.
+        let levels = (0..first)
+            .chain((0..second).map(|i| i + i % 2 * second))
+            .collect();
+        let groups = if linked {
+            vec![(0..n).collect()]
+        } else {
+            vec![(0..first).collect(), (first..n).collect()]
+        };
+        Model {
+            y: (0..n).map(|i| (i as f64 * 0.73).sin()).collect(),
+            y_shift: 0.0,
+            x: (0..n).map(|i| vec![1.0, (i as f64 * 0.2).cos()]).collect(),
+            p: 2,
+            ml: false,
+            blocks,
+            residuals: 2,
+            residual_group: group.clone(),
+            nz: vec![vec![vec![(0, 1.0)]; n]; usize::from(linked)],
+            subject: vec![vec![0; n]; usize::from(linked)],
+            random_category: vec![None; usize::from(linked)],
+            repeated: Some((group.clone(), levels)),
+            long_kron: first.max(second) > LARGEST_GROUP,
+            coords: vec![],
+            g: (0..n).map(|i| 0.75 + (i % 5) as f64 * 0.25).collect(),
+            mult: vec![],
+            groups,
+            group_of: if linked { vec![0; n] } else { group },
+            members: vec![],
+            parameter_units: vec![1.0; 6 + usize::from(linked)],
+            unit_residual: false,
+            case_blocks: None,
+            cases: n as f64,
+        }
+    }
+
+    #[test]
+    fn mixed_size_residual_dispatch() {
+        for kind in [CovType::UnAr1, CovType::UnCs] {
+            for linked in [false, true] {
+                let m = pair(kind, 2001, 96, linked);
+                let th = [1.0, 0.1, 1.0, 0.1, 1.1, -0.008, 0.3];
+                let e = m
+                    .evaluate(&th[..m.parameter_units.len()], Depth::Objective)
+                    .unwrap();
+                for (cases, vi) in m.groups.iter().zip(&e.vi) {
+                    let Inverse::LowRank(lr) = vi else {
+                        panic!("dense group")
+                    };
+                    assert!(lr.parts.iter().all(|p| matches!(p.inv, Solver::Long(_))));
+                    let y: Vec<_> = cases.iter().map(|&i| m.y[i]).collect();
+                    let q = vi.solve(&y);
+                    let random = if linked {
+                        th[6] * q.iter().sum::<f64>()
+                    } else {
+                        0.0
+                    };
+                    for (r, y) in m.residual_times(&th, cases, vi, &q).iter().zip(y) {
+                        assert!((r + random - y).abs() < 1e-10);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn short_weighted_subject_matches_dense_profiles_and_traces() {
+        let close = |x: f64, y: f64| assert!((x - y).abs() <= 2e-9 * (1.0 + y.abs()), "{x} vs {y}");
+        for kind in [CovType::UnAr1, CovType::UnCs] {
+            let mut m = pair(kind, 9, 64, false);
+            for rho in [-0.008, 0.0] {
+                // U is indefinite, but no wave observes both outcomes.
+                let th = [1.0, 0.1, 1.0, 1.2, 1.0, rho];
+                for ml in [false, true] {
+                    m.ml = ml;
+                    for _ in 0..2 {
+                        let depth = Depth::Hessian { expected: false };
+                        m.long_kron = false;
+                        let dense = m.evaluate(&th, depth).unwrap();
+                        assert!(dense.vi.iter().all(|v| matches!(v, Inverse::Dense(_))));
+                        // Enable the mixed-size path without a large reference matrix.
+                        m.long_kron = true;
+                        let fast = m.evaluate(&th, depth).unwrap();
+                        assert!(matches!(fast.vi[0], Inverse::Dense(_)));
+                        let Inverse::LowRank(lr) = &fast.vi[1] else {
+                            panic!("dense group")
+                        };
+                        let cases = &m.groups[1];
+                        let (inv, ld) =
+                            cholesky_inverse(&m.matrix(cases, &th, What::Value)).unwrap();
+                        close(lr.logdet, ld);
+                        let y: Vec<_> = cases.iter().map(|&i| m.y[i]).collect();
+                        for (x, y) in lr.solve(&y).into_iter().zip(mat_vec(&inv, &y)) {
+                            close(x, y);
+                        }
+                        let direction = |s| m.derivative(lr, &th, cases, What::D1(s));
+                        let product_of = |s| product(&inv, &m.matrix(cases, &th, What::D1(s)));
+                        close(fast.f, dense.f);
+                        for s in 0..th.len() {
+                            close(fast.grad[s], dense.grad[s]);
+                            close(
+                                lr.trace(&direction(s)),
+                                trace_product(&inv, &m.matrix(cases, &th, What::D1(s))),
+                            );
+                            for t in s..th.len() {
+                                close(fast.hess[s][t], dense.hess[s][t]);
+                                close(fast.hess_expected[s][t], dense.hess_expected[s][t]);
+                                close(
+                                    lr.trace2(&direction(s), &direction(t)),
+                                    trace_product(&product_of(s), &product_of(t)),
+                                );
+                            }
+                        }
+                        m.groups[1].reverse();
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shared_random_slope_matches_the_dense_short_part() {
+        for kind in [CovType::UnAr1, CovType::UnCs] {
+            let mut m = pair(kind, 2001, 64, true);
+            for (i, row) in m.nz[0].iter_mut().enumerate() {
+                row[0].1 = (i % 7 + 1) as f64 / 8.0;
+            }
+            for (ml, rho) in [(true, -0.008), (false, 0.0)] {
+                m.ml = ml;
+                let th = [1.0, 0.1, 1.0, 1.2, 1.0, rho, 0.3];
+                let depth = Depth::Hessian { expected: false };
+                m.long_kron = false;
+                let dense = m.evaluate(&th, depth).unwrap();
+                m.long_kron = true;
+                let fast = m.evaluate(&th, depth).unwrap();
+                assert!((fast.f - dense.f).abs() < 1e-8);
+                for s in 0..th.len() {
+                    assert!((fast.grad[s] - dense.grad[s]).abs() < 1e-8);
+                    for t in s..th.len() {
+                        assert!((fast.hess[s][t] - dense.hess[s][t]).abs() < 1e-8);
+                        assert!(
+                            (fast.hess_expected[s][t] - dense.hess_expected[s][t]).abs() < 1e-8
+                        );
+                    }
+                }
+                m.groups[0].reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn retained_random_intercept_keeps_the_combined_covariance() {
+        for n in [3, 96] {
+            let mut m = pair(CovType::UnCs, 2001, n, true);
+            m.groups = vec![(0..2001).collect(), (2001..2001 + n).collect()];
+            m.subject[0][2001..].fill(1);
+            m.g.fill(1.0);
+            m.repeated.as_mut().unwrap().1[2001..].copy_from_slice(&(0..n).collect::<Vec<_>>());
+            m.blocks[1] = Block::new(CovType::UnCs, n, vec![], 2, n);
+            m.blocks[2] = Block::new(CovType::Id, 1, vec![], 4, 1);
+            m.parameter_units.truncate(5);
+            let th = [1.0, 0.1, 1.0, -0.6, 1.0];
+            let cases = &m.groups[1];
+            assert!(Long::new(&m, &th, cases).is_none());
+            let e = m.evaluate(&th, Depth::Objective).unwrap();
+            assert!(matches!(e.vi[1], Inverse::Dense(_)));
+            let lr = m.low_rank(&th, cases).unwrap();
+            assert_eq!(lr.low, [false]);
+            assert!(matches!(lr.parts[0].inv, Solver::Dense(_)));
+            // R has negative row sum. V has row sum 1.6 + 0.4 n.
+            for x in e.vi[1].solve(&vec![1.0; n]) {
+                assert!((x - 1.0 / (1.6 + 0.4 * n as f64)).abs() < 1e-12);
+            }
+        }
+    }
+
+    #[test]
+    fn short_observed_pivot_can_retry_dense_cholesky() {
+        // The determinant of the first three outcomes is 1.14e-16.
+        // Rounded Schur entries can leave a negative final pivot.
+        let th = [1.0, 0.1, 1.0, 0.04, 1.0, 0.11, 0.9975361236003853, 1.0, 0.0];
+        for kind in [CovType::UnAr1, CovType::UnCs] {
+            let mut m = pair(kind, 2001, 96, false);
+            m.g.fill(1.0);
+            m.blocks[1] = Block::new(kind, 3 * 94, vec![], 2, 94);
+            m.repeated.as_mut().unwrap().1[2001..]
+                .copy_from_slice(&[0, 94, 188].into_iter().chain(1..94).collect::<Vec<_>>());
+            let cases = &m.groups[1];
+            assert!(m.prefer_kron(2001, cases.len()));
+            assert!(Long::new(&m, &th, cases).is_none());
+            let lr = m.low_rank(&th, cases).unwrap();
+            assert!(matches!(lr.parts[0].inv, Solver::Dense(_)));
+        }
+    }
+
+    #[test]
+    fn sparse_wide_groups_stay_dense() {
+        for kind in [CovType::UnAr1, CovType::UnCs] {
+            let mut m = pair(kind, 2001, 64, false);
+            m.blocks[1] = Block::new(kind, 64 * 64, vec![], 2, 64);
+            let mut th = vec![0.0; 2 + m.blocks[1].count];
+            th[0] = 1.0;
+            th[2] = 1.0;
+            th[4] = 1.0;
+            assert!(!m.prefer_kron(2001, 64));
+            let e = m.evaluate(&th, Depth::Objective).unwrap();
+            assert!(matches!(e.vi[1], Inverse::Dense(_)));
+        }
     }
 }

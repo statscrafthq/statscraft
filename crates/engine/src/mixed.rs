@@ -944,6 +944,8 @@ struct Model {
     random_category: Vec<Option<usize>>,
     /// REPEATED: the subject (within its GROUPING level) and the level of every case.
     repeated: Option<(Vec<usize>, Vec<usize>)>,
+    /// At least one observed UN_AR1 or UN_CS subject exceeds the dense size.
+    long_kron: bool,
     /// The SPCOORDS values of every case for a spatial residual structure, else empty.
     coords: Vec<Vec<f64>>,
     /// Regression weights.
@@ -1307,24 +1309,10 @@ impl Model {
     /// R q over one group, taking q back from the fit basis. R links only the cases of one
     /// REPEATED subject (or the rows of one case of a multinomial target), so the sum runs over
     /// those alone, not over the whole group.
-    fn residual_times(&self, th: &[f64], cases: &[usize], q: &[f64]) -> Vec<f64> {
-        let key = |i: usize| match (&self.case_blocks, &self.repeated) {
-            (Some(b), _) => b.case[i],
-            (None, Some((subject, _))) => subject[i],
-            (None, None) => i,
-        };
-        let mut linked: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (a, &i) in cases.iter().enumerate() {
-            linked.entry(key(i)).or_default().push(a);
-        }
+    fn residual_times(&self, th: &[f64], cases: &[usize], vi: &Inverse, q: &[f64]) -> Vec<f64> {
         let mut out = vec![0.0; cases.len()];
-        for places in linked.values() {
-            if places.len() > LARGEST_GROUP
-                && self.repeated.is_some()
-                && long::structured(self.residual_block(cases[places[0]]).covtype)
-            {
-                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
-                let block = long::Long::new(self, th, &members).expect("fitted residual block");
+        let mut apply = |places: &[usize], block: Option<&long::Long>| {
+            if let Some(block) = block {
                 let v: Vec<f64> = places.iter().map(|&a| q[a]).collect();
                 for (&a, x) in places.iter().zip(block.residual(&v)) {
                     out[a] = x;
@@ -1336,6 +1324,36 @@ impl Model {
                         .map(|&b| self.residual_entry(th, cases[a], cases[b], What::Value) * q[b])
                         .sum();
                 }
+            }
+        };
+        if self.long_kron
+            && let Inverse::LowRank(lr) = vi
+            && let Some(parts) = lr.residual_parts()
+        {
+            for (places, block) in parts {
+                apply(places, block);
+            }
+            return out;
+        }
+        let key = |i: usize| match (&self.case_blocks, &self.repeated) {
+            (Some(b), _) => b.case[i],
+            (None, Some((subject, _))) => subject[i],
+            (None, None) => i,
+        };
+        let mut linked: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (a, &i) in cases.iter().enumerate() {
+            linked.entry(key(i)).or_default().push(a);
+        }
+        for places in linked.values() {
+            if places.len() > LARGEST_GROUP
+                && self.repeated.is_some()
+                && long::structured(self.residual_block(cases[places[0]]).covtype)
+            {
+                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                let block = long::Long::new(self, th, &members).expect("fitted residual block");
+                apply(places, Some(&block));
+            } else {
+                apply(places, None);
             }
         }
         out
@@ -1501,7 +1519,9 @@ impl Model {
         let mut vis = Vec::with_capacity(self.groups.len());
         let mut us = Vec::with_capacity(self.groups.len());
         for cases in &self.groups {
-            let (vi, ld) = if cases.len() > LARGEST_GROUP {
+            let (vi, ld) = if cases.len() > LARGEST_GROUP
+                || self.nz.is_empty() && self.prefer_kron(cases[0], cases.len())
+            {
                 let lr = self.low_rank(th, cases)?;
                 let ld = lr.logdet;
                 (Inverse::LowRank(lr), ld)
@@ -3833,6 +3853,7 @@ impl Engine {
         };
         // the residual block comes first; its size is known once REPEATED is read
         let mut warnings = Vec::new();
+        let mut long_kron = false;
         let repeated = match &command.repeated {
             Some(rep) => {
                 let subject_cols: Vec<&Vec<Option<Key>>> =
@@ -3846,6 +3867,8 @@ impl Engine {
                 let both: Vec<&Vec<Option<Key>>> =
                     subject_cols.iter().chain(&grouping_cols).copied().collect();
                 let (subj, subjects) = index_by(&rows, &both);
+                long_kron = matches!(rep.covtype, CovType::UnAr1 | CovType::UnCs)
+                    && subjects.iter().any(|rows| rows.len() > LARGEST_GROUP);
                 // a Kronecker structure: the KRONECKER levels index its first factor and the
                 // repeated variables not in that list its second, level l1 * (second levels) + l2
                 let kronecker = rep.covtype.is_kronecker();
@@ -4274,6 +4297,7 @@ impl Engine {
             nz,
             subject,
             random_category,
+            long_kron,
             repeated: repeated
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
@@ -5538,7 +5562,7 @@ impl Engine {
                 // y - PRED = R V^-1 r, since Z G Z' = V - R; r and q are in the scale of the
                 // row's mean (sqrt of its copies), which the division below takes off
                 let resid: Vec<f64> = model
-                    .residual_times(&fitted.th, cases, &q)
+                    .residual_times(&fitted.th, cases, &e.vi[gi], &q)
                     .iter()
                     .zip(cases)
                     .map(|(v, &i)| v / model.root(i))
