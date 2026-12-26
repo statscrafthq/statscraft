@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.72.1 (2026-12-26)
+
+MIXED and GENLINMIXED can fit UN_AR1 and UN_CS faster when subjects have different numbers of measurements and at least one has more than 2000.
+
 ## 0.72.0 (2026-12-26)
 
 MIXED and GENLINMIXED now fit UN_AR1 with more than 2000 measurements per subject. If a subject misses a wave that others in the same residual group attended, the model keeps that gap when calculating correlations.
