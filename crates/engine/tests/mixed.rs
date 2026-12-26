@@ -2670,6 +2670,93 @@ fn long_kronecker(kind: &str, objective: f64, estimates: [f64; 4], errors: [f64;
     }
 }
 
+// For one outcome, profile the variance from the tridiagonal AR precision
+// or the two CS eigenvalues. Differentiate the two-parameter REML in R.
+#[test]
+fn mixed_size_kronecker_rank_inference_and_saves() {
+    use std::fmt::Write;
+    let mut rows = Vec::new();
+    for (id, n) in (1..).zip([2001, 1999, 2000, 97]) {
+        for wave in 1..=n {
+            let x = ((wave * 7 + id) % 23 - 11) as f64 / 8.0;
+            let (t, s) = (wave as f64, id as f64);
+            let y = 3.0 + x / 2.0 + (t * 0.72 + s).sin() + (t * 1.745 - s).cos() + s * 0.12;
+            rows.push((id, wave, x, y));
+        }
+    }
+    rows.sort_by_key(|&(id, wave, ..)| (2002 - wave, id));
+    let mut data = String::from("DATA LIST FREE /id wave kind x twin y.\nBEGIN DATA.\n");
+    for &(id, wave, x, y) in &rows {
+        writeln!(data, "{id} {wave} 1 {x} {x} {y}").unwrap();
+    }
+    data.push_str("END DATA.\nVARIABLE LEVEL x twin y (SCALE).\n");
+    for (kind, objective, variance, rho, se_rho, intercept, slope, se) in [
+        (
+            "UN_AR1",
+            16817.6392228538,
+            1.010563017084,
+            0.296336685818,
+            0.012240825805,
+            3.244067224904,
+            0.498819028819,
+            0.013270343497,
+        ),
+        (
+            "UN_CS",
+            17326.6330564215,
+            1.018292691669,
+            0.017260016731,
+            0.016398492796,
+            3.281501890854,
+            0.498367315218,
+            0.015454707697,
+        ),
+    ] {
+        let mixed = format!("MIXED y WITH x twin /FIXED=x twin /REPEATED=wave | SUBJECT(id) KRONECKER(kind) COVTYPE({kind})
+            /CRITERIA PCONVERGE(1E-8,RELATIVE) /PRINT=SOLUTION TESTCOV /SAVE=PRED(fit) RESID(err).");
+        let generalized = format!("GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave KRONECKER_MEASURES=kind
+            COVARIANCE_TYPE={kind} /FIELDS TARGET=y /FIXED EFFECTS=x twin /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE)
+            /SAVE PREDICTED_VALUES(fit) PEARSON_RESIDUALS(err).");
+        for (pseudo, command) in [(false, mixed), (true, generalized)] {
+            let (engine, tables) = run(&format!("{data}{command}"));
+            assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+            let check = |x: f64, y: f64| assert!((x - y).abs() < 1e-7, "{kind}: {x} vs {y}");
+            let ll = if pseudo {
+                "-2 Restricted Log Pseudo Likelihood"
+            } else {
+                "-2 Restricted Log Likelihood"
+            };
+            check(
+                cell(&tables, "Information Criteria", ll, "Value").unwrap(),
+                objective,
+            );
+            let fixed = "Estimates of Fixed Effects";
+            check(cell(&tables, fixed, "x", "Std. Error").unwrap(), se);
+            assert_eq!(
+                cell(&tables, fixed, "twin (redundant)", "Estimate"),
+                Some(0.0)
+            );
+            let cov = crate::common::table(&tables, "Estimates of Covariance Parameters");
+            for (i, j, want) in [(0, 2, variance), (1, 2, rho), (1, 3, se_rho)] {
+                let Cell::Number(x) = cov.rows[i][j] else {
+                    panic!("{cov:?}")
+                };
+                check(x, want);
+            }
+            let fit = crate::common::saved(&engine, "fit");
+            let err = crate::common::saved(&engine, "err");
+            for (i, &(_, _, x, y)) in rows.iter().enumerate() {
+                let mean = intercept + slope * x;
+                check(fit[i].unwrap(), mean);
+                check(
+                    err[i].unwrap(),
+                    (y - mean) / if pseudo { variance.sqrt() } else { 1.0 },
+                );
+            }
+        }
+    }
+}
+
 /// PRINT R of a Kronecker structure has a row and a column for every pair of a KRONECKER level
 /// and a repeated level, kind first: entry ((k, t), (k', t')) is U(k, k') rho^|t - t'| for
 /// UN_AR1, from the covariance parameters of the same run. Model Dimension counts the 8 pairs

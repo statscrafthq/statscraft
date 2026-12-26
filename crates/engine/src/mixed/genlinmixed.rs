@@ -517,7 +517,7 @@ impl Glmm<'_> {
             // the new means from X b + Z u, where Z u = v - X b - R V^-1 (v - X b)
             for (gi, cases) in model.groups.iter().enumerate() {
                 let q = v_inv_residual(model, &fitted.eval, gi);
-                let rq = model.residual_times(&fitted.th, cases, &q);
+                let rq = model.residual_times(&fitted.th, cases, &fitted.eval.vi[gi], &q);
                 for (&i, rv) in cases.iter().zip(&rq) {
                     let eta = model.y[i] - rv;
                     mu[i] = link_inverse(self.link, eta + off[i], 0.0);
@@ -590,7 +590,7 @@ impl Glmm<'_> {
             }
             for (gi, rows) in model.groups.iter().enumerate() {
                 let q = v_inv_residual(model, &fitted.eval, gi);
-                let rq = model.residual_times(&fitted.th, rows, &q);
+                let rq = model.residual_times(&fitted.th, rows, &fitted.eval.vi[gi], &q);
                 for (&a, rv) in rows.iter().zip(&rq) {
                     let at = a / r;
                     eta[at][a % r] = model.y[a] - rv + off[at];
@@ -1248,7 +1248,7 @@ impl Glmm<'_> {
         for (gi, group) in model.groups.iter().enumerate() {
             let q = v_inv_residual(model, e, gi);
             // (R V^-1 r)_i: the working target less it is x b + z u, since Z G Z' = V - R
-            let rq = model.residual_times(th, group, &q);
+            let rq = model.residual_times(th, group, &e.vi[gi], &q);
             for (&i, rv) in group.iter().zip(&rq) {
                 let c = case[i];
                 if at[c].is_some() {
@@ -1432,7 +1432,7 @@ impl Glmm<'_> {
         let mut at: Vec<Option<CasePrediction>> = vec![None; cases];
         for (gi, rows) in model.groups.iter().enumerate() {
             let q = v_inv_residual(model, part.inf.e, gi);
-            let rq = model.residual_times(th, rows, &q);
+            let rq = model.residual_times(th, rows, &part.inf.e.vi[gi], &q);
             // the rows of a case are together in its group
             for (own, rvs) in rows.chunks(r).zip(rq.chunks(r)) {
                 let c = part.d.case[own[0] / r];
