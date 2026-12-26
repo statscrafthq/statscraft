@@ -1,0 +1,1 @@
+MIXED and GENLINMIXED now accept several SPCOORDS variables for SP_EXPONENTIAL and SP_POWER when each subject with more than 2000 measurements lies exactly on a straight line. Subjects can follow different lines.

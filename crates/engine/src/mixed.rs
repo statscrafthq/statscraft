@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS, CSR, UN_AR1, UN_CS and one-coordinate SP_EXPONENTIAL and SP_POWER solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR, UN_AR1, UN_CS and straight-line SP_EXPONENTIAL and SP_POWER solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -3919,23 +3919,31 @@ impl Engine {
                 }
                 // Refuse before allocating per-level parameter pairs or spatial distances.
                 if !matches!(covtype, CovType::Id | CovType::Diag)
-                    && (!long::structured(covtype) || covtype.is_spatial() && coord_vars.len() != 1)
-                    && let Some(big) = subjects.iter().map(Vec::len).max()
-                    && big > LARGEST_GROUP
+                    && let Some(big) = subjects
+                        .iter()
+                        .filter(|m| m.len() > LARGEST_GROUP)
+                        .filter(|m| {
+                            !long::structured(covtype)
+                                || covtype.is_spatial()
+                                    && coord_vars.len() > 1
+                                    && !long::on_line(&coords, m)
+                        })
+                        .map(Vec::len)
+                        .max()
                 {
                     let (subject, types) = if glmm.is_some() {
                         (
                             "REPEATED_MEASURES",
-                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field",
+                            "IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER",
                         )
                     } else {
                         (
                             "REPEATED",
-                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable",
+                            "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER",
                         )
                     };
                     return Err(Error(format!(
-                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}"
+                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}. Both spatial types require the subject's SPCOORDS points to lie exactly on a straight line"
                     )));
                 }
                 // each GROUPING level's block covers the levels its cases have, numbered in

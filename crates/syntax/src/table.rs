@@ -5426,10 +5426,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
                  block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases,\n\
                  choose ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
-                 Both spatial types require one SPCOORDS variable.\n\
+                 For both spatial types, the SPCOORDS points of each subject with more than 2000 cases\n\
+                 must lie exactly on a straight line. The line can differ by subject.\n\
                  These fits avoid storing the full residual matrix. UN_AR1 and UN_CS fit the observed pairs.\n\
                  UN_AR1 counts steps between ordered waves in the residual group, including waves\n\
-                 missing for an individual subject. The spatial coordinate can be unevenly spaced\n\
+                 missing for an individual subject. Spatial points can be unevenly spaced\n\
                  and the cases can be in any order. A RANDOM subject variable\n\
                  must also be a REPEATED subject variable. COVTYPE is VC on RANDOM (one variance per effect) and DIAG on REPEATED\n\
                  (one variance per level; VC there means DIAG). Other types: ID (one variance), UN (unstructured), CS\n\
@@ -5591,10 +5592,11 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. A\n\
                  subject of more than 2000 repeated measures needs COVARIANCE_TYPE IDENTITY, DIAGONAL,\n\
                  VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
-                 Both spatial types require one SPCOORDS field.\n\
+                 For both spatial types, the SPCOORDS points of each subject with more than 2000 cases\n\
+                 must lie exactly on a straight line. The line can differ by subject.\n\
                  These fits avoid storing the full residual matrix. UN_AR1 and UN_CS fit the observed pairs.\n\
                  UN_AR1 counts steps between ordered waves in the residual group, including waves\n\
-                 missing for an individual subject. The spatial coordinate can be unevenly spaced\n\
+                 missing for an individual subject. Spatial points can be unevenly spaced\n\
                  and the cases can be in any order. The scale is 1\n\
                  for BINOMIAL, POISSON and NEGATIVE_BINOMIAL without repeated measures and estimated otherwise;\n\
                  NORMAL with IDENTITY is MIXED itself. NEGATIVE_BINOMIAL takes its k from the model without\n\

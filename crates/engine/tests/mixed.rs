@@ -1970,9 +1970,10 @@ fn check_long_spatial(shape: &str, parameter: &str, estimate: f64) {
         ],
     );
     let tied = format!("{data}IF wave = 2001 pos = 1.2.\n");
-    for random in ["", " /RANDOM=INTERCEPT | SUBJECT(id)"] {
+    let line = fit.replace("SPCOORDS(pos)", "SPCOORDS(id pos)");
+    for (model, random) in [(&fit, ""), (&line, " /RANDOM=INTERCEPT | SUBJECT(id)")] {
         assert!(
-            crate::common::fails_on(&tied, &format!("{fit}{random}."))
+            crate::common::fails_on(&tied, &format!("{model}{random}."))
                 .contains("not positive definite at the start")
         );
     }
@@ -1984,7 +1985,7 @@ fn check_long_spatial(shape: &str, parameter: &str, estimate: f64) {
         let (engine, tables) = run(&format!(
             "{paired}COMPUTE z = wave = 2002.\nCOMPUTE y = y * {scale:e}.\n\
              MIXED y BY wave WITH z /RANDOM=z | SUBJECT(id) \
-             /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS(pos) \
+             /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS(id pos) \
              /CRITERIA=PCONVERGE(1E-8,RELATIVE) /PRINT=TESTCOV /SAVE=SEPRED(se) DFPRED(nu)."
         ));
         // The contrast is observed exactly. Only intercept uncertainty remains.
@@ -2013,12 +2014,15 @@ fn check_long_spatial(shape: &str, parameter: &str, estimate: f64) {
         }
     }
 
-    // The short first subject has different coordinate and wave orders.
+    // The short first subject forms a triangle in wave order.
     let data = data.replace(
         "END DATA.",
         "0 1 4 0 1\n0 2 2 0 0\n0 3 3 0 -1\n0 4 . 0 1\nEND DATA.",
     );
-    let (_, tables) = run(&format!("{data}{fit} /PRINT=R."));
+    let fit = fit.replace("SPCOORDS(pos)", "SPCOORDS(b pos)");
+    let (_, tables) = run(&format!(
+        "{data}COMPUTE b=(id=0 AND wave=3).\n{fit} /PRINT=R."
+    ));
     let r = crate::common::table(&tables, "Residual Covariance (R) Matrix");
     assert_eq!(r.rows.len(), 3);
     let v = cell(&tables, cov, variance, "Estimate").unwrap();
@@ -4285,7 +4289,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         );
         assert!(
             message.contains(
-                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS variable"
+                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require the subject's SPCOORDS points to lie exactly on a straight line"
             ),
             "{message}"
         );

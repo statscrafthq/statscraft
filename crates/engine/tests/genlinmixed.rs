@@ -507,9 +507,63 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require one SPCOORDS field"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require the subject's SPCOORDS points to lie exactly on a straight line"),
         "{error}"
     );
+}
+
+#[test]
+fn long_spatial_lines_match_distance_along_each_subject() {
+    let mut data = String::from("DATA LIST FREE /id wave origin u v pos y.\nBEGIN DATA.\n");
+    for i in 1..=2001 {
+        let t = 4 * i + i % 3;
+        let x = f64::from(i);
+        let y = (x / 3.0).sin() + (2.0 * x).cos();
+        data.push_str(&format!("1 {i} 7 {} {} {} {y}\n", 3 * t, -4 * t, 5 * t));
+        data.push_str(&format!("2 {i} {} 9 2 {} {}\n", 5 * t, 5 * t, y + 0.1));
+    }
+    data.push_str("END DATA.\nCOMPUTE one=1.\nCOMPUTE z=MOD(wave+id,7)-3.\nCOMPUTE y=y+0.4*z.\nCOMPUTE w=1+MOD(wave,5)/8.\n");
+    for shape in ["SP_EXPONENTIAL", "SP_POWER"] {
+        for fit in [
+            format!(
+                "MIXED y BY wave WITH z /REGWGT=w /RANDOM=z | SUBJECT(one)
+                /REPEATED=wave | SUBJECT(one*id) COVTYPE({shape}) SPCOORDS(pos)
+                /CRITERIA PCONVERGE(1E-8,RELATIVE) /PRINT SOLUTION TESTCOV /SAVE=PRED(pred)."
+            ),
+            format!(
+                "GENLINMIXED /DATA_STRUCTURE SUBJECTS=one*id REPEATED_MEASURES=wave
+                COVARIANCE_TYPE={shape} SPCOORDS=pos /FIELDS TARGET=y ANALYSIS_WEIGHT=w
+                /RANDOM EFFECTS=z SUBJECTS=one /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE)
+                /SAVE PREDICTED_VALUES(pred)."
+            ),
+        ] {
+            let line = fit.replace("pos", "origin u v");
+            let bent = format!("{data}IF id=1 AND wave=1500 u={}.\n", 18000_f64.next_up());
+            assert!(crate::common::fails_on(&bent, &line).contains("2000"));
+            for order in ["", "COMPUTE k=MOD(31*wave,2001).\nSORT CASES BY k (D).\n"] {
+                let results = |cmd: &str| {
+                    let (engine, tables) = run_engine(&format!("{data}{order}{cmd}"));
+                    assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+                    let mut values = vec![nth(&tables, "Information Criteria", 0, "Value")];
+                    for (title, rows) in [
+                        ("Estimates of Covariance Parameters", 3),
+                        ("Estimates of Fixed Effects", 1),
+                    ] {
+                        for row in 0..rows {
+                            values.push(nth(&tables, title, row, "Estimate"));
+                            values.push(nth(&tables, title, row, "Std. Error"));
+                        }
+                    }
+                    values.extend((0..4002).map(|i| saved(&engine, "pred", i)));
+                    values
+                };
+                let expected = results(&fit);
+                for (got, want) in results(&line).into_iter().zip(expected) {
+                    close_to(got, want, 1e-10, &line);
+                }
+            }
+        }
+    }
 }
 
 #[test]
@@ -518,7 +572,7 @@ fn long_spatial_power_reports_the_group_with_an_unrepresentable_start() {
         "{}COMPUTE pos = t.
          IF s = 1 pos = t * 1E20.
          GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t GROUPING=s
-         COVARIANCE_TYPE=SP_POWER SPCOORDS=pos /FIELDS TARGET=y /FIXED EFFECTS=x.",
+         COVARIANCE_TYPE=SP_POWER SPCOORDS=s pos /FIELDS TARGET=y /FIXED EFFECTS=x.",
         crate::mixed::LONG_SERIES
     ));
     assert!(

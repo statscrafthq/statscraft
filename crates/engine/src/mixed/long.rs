@@ -50,10 +50,68 @@ pub(super) fn structured(covtype: CovType) -> bool {
     )
 }
 
+fn direction<'a>(coords: &'a [Vec<f64>], cases: &[usize]) -> Option<(&'a [f64], usize)> {
+    let origin = &coords[cases[0]];
+    cases.iter().find_map(|&i| {
+        let point = &coords[i];
+        let axis = origin.iter().zip(point).position(|(x, y)| x != y)?;
+        Some((point.as_slice(), axis))
+    })
+}
+
+pub(super) fn on_line(coords: &[Vec<f64>], cases: &[usize]) -> bool {
+    use num_bigint::BigInt;
+
+    let Some((point, axis)) = direction(coords, cases) else {
+        return true;
+    };
+    // Measure in multiples of the smallest subnormal before subtracting offsets.
+    let units = |v: f64| {
+        let e = exponent(v);
+        BigInt::from(scale(v, 52 - e) as i64) << (e + 1022) as usize
+    };
+    let origin = &coords[cases[0]];
+    let base = units(origin[axis]);
+    let step = units(point[axis]) - &base;
+    (0..origin.len()).filter(|&j| j != axis).all(|j| {
+        if origin[j] == point[j] {
+            return cases.iter().all(|&i| coords[i][j] == origin[j]);
+        }
+        let start = units(origin[j]);
+        let delta = units(point[j]) - &start;
+        cases.iter().all(|&i| {
+            (units(coords[i][j]) - &start) * &step == (units(coords[i][axis]) - &base) * &delta
+        })
+    })
+}
+
 fn coordinate_order(coords: &[Vec<f64>], cases: &[usize]) -> Vec<usize> {
     let mut order: Vec<_> = (0..cases.len()).collect();
-    order.sort_unstable_by(|&a, &b| coords[cases[a]][0].total_cmp(&coords[cases[b]][0]));
+    if let Some((_, axis)) = direction(coords, cases) {
+        order.sort_unstable_by(|&a, &b| {
+            let (x, y) = (coords[cases[a]][axis], coords[cases[b]][axis]);
+            if x == y {
+                std::cmp::Ordering::Equal
+            } else {
+                x.total_cmp(&y)
+            }
+        });
+    }
     order
+}
+
+// Normalize before squaring. A finite pair can be farther apart than f64::MAX.
+fn line_gap(a: &[f64], b: &[f64]) -> Scaled {
+    let size = a
+        .iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .fold(0.0, f64::max);
+    if a.len() == 1 && size.is_finite() {
+        return Scaled::new(size);
+    }
+    let e = exponent(size.min(f64::MAX));
+    Scaled(distance(a, b, scale(1.0, e)), i64::from(e))
 }
 
 // Keep phi's derivatives divided by the innovation variance. The ratios
@@ -65,13 +123,14 @@ struct Transition {
     second: f64,
 }
 
-fn power_transition(gap: f64, rho: f64, unit: f64) -> Transition {
+fn power_transition(distance: Scaled, rho: f64, unit: f64) -> Transition {
+    let gap = distance.value(0);
     let log_rho = rho.ln();
-    let t = gap * log_rho;
+    let t = distance.times(log_rho).value(0);
     let phi = t.exp();
     let q = -(2.0 * t).exp_m1();
-    let (root, ratio) = if q < f64::MIN_POSITIVE {
-        (gap.sqrt() * (-2.0 * log_rho).sqrt(), -0.5 / log_rho)
+    let (root, ratio) = if q < f64::MIN_POSITIVE || gap < f64::MIN_POSITIVE {
+        (distance.times(-2.0 * log_rho).sqrt(), -0.5 / log_rho)
     } else {
         (q.sqrt(), gap / q)
     };
@@ -112,25 +171,17 @@ fn transitions<'a>(
             if a == b {
                 return None;
             }
-            let gap = distance(a, b, unit);
+            let gap = line_gap(a, b) / Scaled::new(unit);
             if covtype == CovType::SpPow {
                 return Some(power_transition(gap, r, rate_unit));
             }
-            let t = if gap < f64::MIN_POSITIVE {
-                // A tiny scaled gap can become normal again after division by r.
-                let Scaled(d, e) = Scaled::new(unit).divide(b[0] - a[0]);
-                Scaled::new(r).divide(d).value(e)
-            } else {
-                gap / r
-            };
+            let decay = gap / Scaled::new(r);
+            let t = decay.value(0);
             let phi = (-t).exp();
             let q = -(-2.0 * t).exp_m1();
             let (root, ratio) = if t < f64::MIN_POSITIVE {
                 // The gap in working units can underflow before its square root does.
-                (
-                    std::f64::consts::SQRT_2 * (b[0] - a[0]).sqrt() / unit.sqrt() / r.sqrt(),
-                    0.5,
-                )
+                (decay.times(2.0).sqrt(), 0.5)
             } else {
                 (q.sqrt(), t / q)
             };
@@ -165,7 +216,7 @@ pub(super) fn nearest(coords: &[Vec<f64>], cases: &[usize], unit: f64, near: &mu
         if let Some(d) = left
             .into_iter()
             .chain(right)
-            .map(|k| distance(at(i), at(k), unit))
+            .map(|k| (line_gap(at(i), at(k)) / Scaled::new(unit)).value(0))
             .reduce(f64::min)
         {
             near.extend(std::iter::repeat_n(d, j - i));
@@ -187,6 +238,13 @@ fn scale(value: f64, shift: impl Into<i64>) -> f64 {
 }
 
 impl Scaled {
+    fn sqrt(self) -> f64 {
+        scale(
+            scale(self.0, self.1.rem_euclid(2)).sqrt(),
+            self.1.div_euclid(2),
+        )
+    }
+
     fn new(x: f64) -> Self {
         let e = exponent(x);
         Self(scale(x, -e), i64::from(e))
@@ -1242,6 +1300,72 @@ mod tests {
     }
 
     #[test]
+    fn line_test_uses_exact_offsets_and_accepts_repeated_points() {
+        let tiny = f64::from_bits(1);
+        let mut coords =
+            [-f64::MAX, -f64::MAX, f64::MAX, tiny, -0.0, 0.0].map(|x| vec![7.0, x, -x]);
+        let cases = [0, 1, 2, 3, 4, 5];
+        assert!(on_line(&coords, &cases[..2]));
+        assert!(on_line(&coords, &cases));
+        // Both subtractions from the first point round away this bend.
+        coords[3][2] = 0.0;
+        assert!(!on_line(&coords, &cases));
+        assert!(!on_line(&coords, &[4, 5, 3, 2, 0]));
+        coords[3][2] = -tiny;
+        coords[5][0] = 7_f64.next_up();
+        assert!(!on_line(&coords, &cases));
+    }
+
+    #[test]
+    fn diagonal_gaps_keep_their_scale_through_the_innovation_root() {
+        let tiny = f64::from_bits(1);
+        let diagonal = |x: f64| vec![9.0, x, -x];
+        let transition = |kind, r, unit, a, b| {
+            let coords = [diagonal(a), diagonal(b)];
+            transitions(kind, &[1.0, r], &[0, 1], |i| &coords[i], unit)
+                .pop()
+                .unwrap()
+                .unwrap()
+        };
+        let h = tiny.sqrt() * 2_f64.powf(0.25);
+        let p = transition(CovType::SpPow, 0.5, 1.0, 0.0, tiny);
+        relative(p.root, h * (2.0 * 2_f64.ln()).sqrt());
+        for unit in [1.0, 1e200] {
+            let p = transition(CovType::SpExp, 2.0, unit, 0.0, tiny);
+            relative(p.root, h / unit.sqrt());
+        }
+        let p = transition(CovType::SpExp, 1e-200, 1e200, 0.0, 1e-200);
+        relative(p.root, 1e-100 * 2_f64.powf(0.75));
+        let p = transition(CovType::SpExp, f64::MAX, 1.0, -f64::MAX, f64::MAX);
+        relative(p.phi, (-2.0 * 2_f64.sqrt()).exp());
+        let p = transition(CovType::SpPow, 0.5, 1.0, -f64::MAX, f64::MAX);
+        assert_eq!((p.phi, p.root, p.first, p.second), (0.0, 1.0, 0.0, 0.0));
+    }
+
+    #[test]
+    fn line_neighbors_use_all_axes_and_count_signed_zero_ties() {
+        let coords = [3.0, -0.0, 1.0, 0.0].map(|t| vec![8.0, 3.0 * t, -4.0 * t]);
+        let mut near = Vec::new();
+        nearest(&coords, &[0, 1, 2], 1.0, &mut near);
+        assert_eq!(near, [5.0, 5.0, 10.0]);
+        let range = 5.0 / 2_f64.ln();
+        relative(
+            super::super::spatial_start(CovType::SpExp, &near, &[]),
+            20.0 / 3.0 / 2_f64.ln(),
+        );
+        near.clear();
+        nearest(&coords, &[0, 1, 2, 3], 1.0, &mut near);
+        assert_eq!(near, [5.0, 5.0, 5.0, 10.0]);
+        let order = coordinate_order(&coords, &[0, 1, 2, 3]);
+        for (kind, rate) in [(CovType::SpExp, range), (CovType::SpPow, 0.5_f64.powf(0.2))] {
+            let steps = transitions(kind, &[1.0, rate], &order, |i| &coords[i], 1.0);
+            assert!(steps[0].is_none());
+            relative(steps[1].as_ref().unwrap().phi, 0.5);
+            relative(steps[2].as_ref().unwrap().phi, 0.25);
+        }
+    }
+
+    #[test]
     fn nearest_distinct_positions_count_each_member_of_a_tie() {
         let coords = [4.0, 7.0, 4.0, 0.0, 2.0, 4.0].map(|x| vec![x]);
         let mut near = Vec::new();
@@ -1279,7 +1403,7 @@ mod tests {
     fn power_transition_preserves_tiny_roots_and_derivatives() {
         let rho = 1.0 - f64::EPSILON;
         let gap = f64::from_bits(1);
-        let p = power_transition(gap, rho, 1.0);
+        let p = power_transition(Scaled::new(gap), rho, 1.0);
         assert_eq!(p.phi, 1.0);
         relative(p.root, gap.sqrt() * (2.0 * f64::EPSILON).sqrt());
         relative(p.first, 0.5 / f64::EPSILON);
@@ -1292,7 +1416,7 @@ mod tests {
             (f64::MAX, 0.0, 0.0),
             (f64::INFINITY, 0.0, 0.0),
         ] {
-            let p = power_transition(d, 1e-200, 1.0);
+            let p = power_transition(Scaled::new(d), 1e-200, 1.0);
             relative(p.first, first);
             relative(p.second, second);
         }
@@ -1300,11 +1424,13 @@ mod tests {
 
     #[test]
     fn spatial_matches_dense_products_and_traces_in_input_order() {
-        check_spatial(CovType::SpExp, 1.75, 1e170);
-        check_spatial(CovType::SpPow, 0.63, 1.0);
+        for diagonal in [false, true] {
+            check_spatial(CovType::SpExp, 1.75, 1e170, diagonal);
+            check_spatial(CovType::SpPow, 0.63, 1.0, diagonal);
+        }
     }
 
-    fn check_spatial(kind: CovType, r: f64, unit: f64) {
+    fn check_spatial(kind: CovType, r: f64, unit: f64, diagonal: bool) {
         use crate::mixed::{cholesky_inverse, product, trace_product};
         let pos: [f64; 6] = [2.4, -0.5, 0.0, 8.5, -1.0, 2.35];
         let roots = [2.0, 0.5, 0.8, 1.25, 1.0, 1.5];
@@ -1317,7 +1443,14 @@ mod tests {
                 (-d / r).exp()
             }
         };
-        let coords = pos.map(|p| vec![p * unit]);
+        let coords = pos.map(|p| {
+            if diagonal {
+                let t = p * unit * 0.5;
+                vec![7.0, t, -t, t, -t]
+            } else {
+                vec![p * unit]
+            }
+        });
         let mut block = unit_weight_block(kind, vec![v, r], x.len());
         block.start = 2;
         block.order = coordinate_order(&coords, &[0, 1, 2, 3, 4, 5]);
