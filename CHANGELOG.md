@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.72.0 (2026-12-26)
+
+MIXED and GENLINMIXED now fit UN_AR1 with more than 2000 measurements per subject. If a subject misses a wave that others in the same residual group attended, the model keeps that gap when calculating correlations.
+
 ## 0.71.0 (2026-12-23)
 
 MIXED and GENLINMIXED can now fit UN_CS with more than 2000 measurements per subject. You can use this model even when some outcomes are missing from individual waves.
