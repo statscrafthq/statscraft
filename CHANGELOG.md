@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.73.2 (2026-12-27)
+
+PREFSCAL runs faster on large tables. The Windows installation guide now explains how to verify the publisher before running the installer.
+
 ## 0.73.1 (2026-12-27)
 
 MIXED and GENLINMIXED fit some models with shared random effects faster. GENLINMIXED also skips unnecessary calculations when groups have separate covariance parameters.
