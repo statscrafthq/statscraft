@@ -6,7 +6,7 @@ This page takes you from installing Statscraft to an Excel workbook with a custo
 
 Download the package for your system from the [download page](https://statscraft.org/download.html). Each package holds both programs: the window and the `statscraft` command line.
 
-**Windows.** Run `statscraft-X-windows-x86_64-setup.exe` (`X` is the version). It installs for your user only, without administrator rights, and adds Statscraft to the Start menu. If Windows warns about an unknown publisher, choose **More info**, then **Run anyway**.
+**Windows.** [Check the digital signature](install.md#windows) before running `statscraft-X-windows-x86_64-setup.exe` (`X` is the version). If Windows cannot verify the publisher, cancel and download the installer again from the [official download page](https://statscraft.org/download.html). It installs for your user only, without administrator rights, and adds Statscraft to the Start menu.
 
 **macOS.** Double-click `statscraft-X-macos-universal.tar.gz` to unpack it, and drag `Statscraft.app` to **Applications**. The first time you open it, macOS says it cannot verify the app: click **Done**, then open **System Settings > Privacy & Security** and click **Open Anyway** next to the message about Statscraft.
 

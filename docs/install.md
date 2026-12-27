@@ -18,13 +18,13 @@ The download page also explains how to check a file against its published checks
 
 ## Windows
 
+In File Explorer, right-click the installer and choose **Properties > Digital Signatures**. Select the signature from **Kood kolm OÜ** and click **Details**. Run the installer only if Windows confirms that this signature is valid. If you cannot verify it, download the installer again from the [official download page](https://statscraft.org/download.html) and check the new copy.
+
 Run `statscraft-X-windows-x86_64-setup.exe`. It installs for your user only and needs no administrator rights.
 
 - The Start menu gets **Statscraft**, which opens the window.
 - `statscraft` works in any terminal you open after the installation.
 - .sav and .zsav files open in the window, and .sps files in its syntax editor. Where another program already opens one of these types, it stays the default, and Statscraft is offered under **Open with**.
-
-If Windows warns that the installer comes from an unknown publisher, choose **More info**, then **Run anyway**.
 
 To uninstall, open **Settings > Apps > Installed apps**, find Statscraft and choose **Uninstall**.
 
