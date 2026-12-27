@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.74.0 (2026-12-27)
+
+MIXED and GENLINMIXED now fit SP_EXPONENTIAL and SP_POWER when one measurement per subject falls off a straight line, even with more than 2000 measurements. Weighted sums, means and MIXED contrast tests also retain more accurate results across large differences in scale.
+
 ## 0.73.2 (2026-12-27)
 
 PREFSCAL runs faster on large tables and warns when it reaches the iteration limit before convergence. The Windows installation guide now explains how to verify the publisher before running the installer.
