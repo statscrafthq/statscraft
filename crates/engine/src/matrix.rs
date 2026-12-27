@@ -212,14 +212,24 @@ pub(crate) fn inverse(a: &Matrix) -> Option<(Matrix, f64)> {
         for i in (0..n).filter(|&i| i != col) {
             let f = m[i][col];
             if f != 0.0 {
-                for j in 0..n {
-                    m[i][j] -= f * m[col][j];
-                    inv[i][j] -= f * inv[col][j];
-                }
+                subtract_pivot(&mut m, i, col, f);
+                subtract_pivot(&mut inv, i, col, f);
             }
         }
     }
     Some((inv, det))
+}
+
+fn subtract_pivot(matrix: &mut Matrix, i: usize, col: usize, factor: f64) {
+    let n = matrix.len();
+    let [row, pivot] = matrix.get_disjoint_mut([i, col]).unwrap();
+    let row = &mut row[..n];
+    let pivot = &pivot[..n];
+    let mut j = 0;
+    while j < n {
+        row[j] -= factor * pivot[j];
+        j += 1;
+    }
 }
 
 /// The inverse and determinant of a matrix whose rows have very different sizes, found on the
@@ -513,6 +523,20 @@ mod tests {
         assert!(close(det, 8.0));
         assert!(close(inv[0][0], 3.0 / 8.0) && close(inv[0][1], -0.25));
         assert!(inverse(&vec![vec![1.0, 2.0], vec![2.0, 4.0]]).is_none());
+    }
+
+    #[test]
+    fn inverse_after_a_row_swap() {
+        let a = vec![
+            vec![0.0, 2.0, 1.0],
+            vec![4.0, 2.0, 0.0],
+            vec![0.0, 0.0, 2.0],
+        ];
+        let (inv, det) = inverse(&a).unwrap();
+        assert_eq!(det, -16.0);
+        assert_eq!(inv[0], [-0.25, 0.25, 0.125]);
+        assert_eq!(inv[1], [0.5, 0.0, -0.25]);
+        assert_eq!(inv[2], [0.0, 0.0, 0.5]);
     }
 
     #[test]
