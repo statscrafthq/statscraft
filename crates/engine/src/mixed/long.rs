@@ -17,6 +17,7 @@
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
 //!   of the normal equations. The determinant and traces remain in the original basis.
+//!   A point off the line uses its conditional distribution in border.rs.
 //! - UN_AR1 processes observed outcomes in wave order in un_ar1.rs.
 //! - UN_CS eliminates observed sets of first-factor levels in un_cs.rs.
 //!
@@ -31,7 +32,11 @@ use crate::correlations::exponent;
 use crate::expr::scaled_sum;
 use statscraft_syntax::CovType;
 
+mod border;
 mod range;
+mod sites;
+pub(super) use sites::{layout, nearest};
+pub(super) type Layout = (Vec<usize>, Option<usize>);
 mod un_ar1;
 mod un_cs;
 
@@ -59,7 +64,7 @@ fn direction<'a>(coords: &'a [Vec<f64>], cases: &[usize]) -> Option<(&'a [f64], 
     })
 }
 
-pub(super) fn on_line(coords: &[Vec<f64>], cases: &[usize]) -> bool {
+fn on_line(coords: &[Vec<f64>], cases: &[usize]) -> bool {
     use num_bigint::BigInt;
 
     let Some((point, axis)) = direction(coords, cases) else {
@@ -163,7 +168,6 @@ fn transitions<'a>(
     unit: f64,
 ) -> Vec<Option<Transition>> {
     let r = th[1];
-    let rate_unit = super::power_unit(r);
     order
         .windows(2)
         .map(|w| {
@@ -172,56 +176,36 @@ fn transitions<'a>(
                 return None;
             }
             let gap = line_gap(a, b) / Scaled::new(unit);
-            if covtype == CovType::SpPow {
-                return Some(power_transition(gap, r, rate_unit));
-            }
-            let decay = gap / Scaled::new(r);
-            let t = decay.value(0);
-            let phi = (-t).exp();
-            let q = -(-2.0 * t).exp_m1();
-            let (root, ratio) = if t < f64::MIN_POSITIVE {
-                // The gap in working units can underflow before its square root does.
-                (decay.times(2.0).sqrt(), 0.5)
-            } else {
-                (q.sqrt(), t / q)
-            };
-            let (first, second) = if phi == 0.0 {
-                (0.0, 0.0)
-            } else {
-                let first = phi * ratio / r;
-                (first, first * (t - 2.0) / r)
-            };
-            Some(Transition {
-                phi,
-                root,
-                first,
-                second,
-            })
+            Some(transition(covtype, gap, r))
         })
         .collect()
 }
 
-/// Each run of ties has the same two candidate neighbors, even after changing units.
-pub(super) fn nearest(coords: &[Vec<f64>], cases: &[usize], unit: f64, near: &mut Vec<f64>) {
-    let order = coordinate_order(coords, cases);
-    let at = |i: usize| &coords[cases[order[i]]];
-    let mut i = 0;
-    while i < order.len() {
-        let mut j = i + 1;
-        while j < order.len() && at(j) == at(i) {
-            j += 1;
-        }
-        let left = i.checked_sub(1);
-        let right = (j < order.len()).then_some(j);
-        if let Some(d) = left
-            .into_iter()
-            .chain(right)
-            .map(|k| (line_gap(at(i), at(k)) / Scaled::new(unit)).value(0))
-            .reduce(f64::min)
-        {
-            near.extend(std::iter::repeat_n(d, j - i));
-        }
-        i = j;
+fn transition(covtype: CovType, gap: Scaled, r: f64) -> Transition {
+    if covtype == CovType::SpPow {
+        return power_transition(gap, r, super::power_unit(r));
+    }
+    let decay = gap / Scaled::new(r);
+    let t = decay.value(0);
+    let phi = (-t).exp();
+    let q = -(-2.0 * t).exp_m1();
+    let (root, ratio) = if t < f64::MIN_POSITIVE {
+        // The gap in working units can underflow before its square root does.
+        (decay.times(2.0).sqrt(), 0.5)
+    } else {
+        (q.sqrt(), t / q)
+    };
+    let (first, second) = if phi == 0.0 {
+        (0.0, 0.0)
+    } else {
+        let first = phi * ratio / r;
+        (first, first * (t - 2.0) / r)
+    };
+    Transition {
+        phi,
+        root,
+        first,
+        second,
     }
 }
 
@@ -418,6 +402,7 @@ pub(super) struct Long {
     gaps: Vec<usize>,
     /// Successive spatial correlations and their first and second parameter derivatives.
     transitions: Vec<Option<Transition>>,
+    border: Option<Box<border::Border>>,
     kron: Option<Kronecker>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
@@ -435,6 +420,7 @@ impl Long {
         let (_, level) = model.repeated.as_ref()?;
         let th = th[block.start..block.start + block.count].to_vec();
         let mut kron = None;
+        let mut extra = None;
         let (order, gaps, transitions) = if block.covtype == CovType::UnCs {
             let (order, factor) = un_cs::Factor::new(block, &th, cases, level)?;
             kron = Some(Kronecker::Cs(factor));
@@ -444,14 +430,17 @@ impl Long {
             kron = Some(Kronecker::Ar(factor));
             (order, Vec::new(), Vec::new())
         } else if block.covtype.is_spatial() {
-            let order = coordinate_order(&model.coords, cases);
+            let (order, off) = model.spatial_lines.get(&cases[0])?;
+            extra = *off;
             let transitions = transitions(
                 block.covtype,
                 &th,
-                &order,
+                order,
                 |i| &model.coords[cases[i]],
                 block.range_unit,
             );
+            let mut order = order.clone();
+            order.extend(extra);
             (order, Vec::new(), transitions)
         } else {
             let mut order: Vec<usize> = (0..cases.len()).collect();
@@ -466,12 +455,13 @@ impl Long {
             (order, gaps, Vec::new())
         };
         let root_g = order.iter().map(|&a| model.g[cases[a]].sqrt()).collect();
-        Long {
+        let mut long = Long {
             covtype: block.covtype,
             order,
             root_g,
             gaps,
             transitions,
+            border: None,
             kron,
             th,
             start: block.start,
@@ -479,8 +469,16 @@ impl Long {
             n: [Vec::new(), Vec::new()],
             n_piv: Vec::new(),
             logdet: 0.0,
+        };
+        if let Some(off) = extra {
+            long.border = Some(Box::new(border::Border::new(
+                &long,
+                off,
+                |i| &model.coords[cases[i]],
+                block.range_unit,
+            )?));
         }
-        .factor()
+        long.factor()
     }
 
     // At repeated positions the residual contrast is zero. Use the current
@@ -661,6 +659,10 @@ impl Long {
                     ab: -m * v.a * v.b / v.v / v.v,
                 };
                 if self.spatial() {
+                    let scale = match &self.border {
+                        Some(b) => scale + b.logdet(th(1)),
+                        None => scale,
+                    };
                     return self.transitions.iter().flatten().fold(scale, |acc, p| {
                         let slope = -2.0 * p.phi * p.first;
                         let curvature =
@@ -745,6 +747,9 @@ impl Long {
                 out[b] = diff;
             }
         }
+        if let Some(b) = &self.border {
+            out[b.off] = b.innovation(self, v, shift, &out);
+        }
         out
     }
 
@@ -755,13 +760,20 @@ impl Long {
         }
         let mut out = vec![0.0; v.len()];
         let mut y = self.th[0] * v[self.order[0]];
+        let mut prior = y;
         out[self.order[0]] = y / self.root_g[0];
         for (i, step) in self.transitions.iter().enumerate() {
             let a = self.order[i + 1];
             if let Some(p) = step {
                 y = p.phi.mul_add(y, p.root * (self.th[0] * v[a]));
             }
+            if self.border.as_ref().is_some_and(|b| b.anchor == i + 1) {
+                prior = y;
+            }
             out[a] = y / self.root_g[i + 1];
+        }
+        if let Some(b) = &self.border {
+            out[b.off] = b.residual(self, v, prior);
         }
         out
     }
@@ -791,7 +803,11 @@ impl Long {
             return vec![0.0; v.len()];
         };
         if self.spatial() {
-            return self.spatial_times(v, s, t);
+            let mut out = self.spatial_times(v, s, t, seeded(&self.th, s, t)(0));
+            if let Some(b) = &self.border {
+                b.apply(self.th[0], s, t, v, &mut out);
+            }
+            return out;
         }
         self.weighted(v, false, |f, w| f.times(w, s, t), |w| self.s_times(w, s, t))
     }
@@ -799,11 +815,17 @@ impl Long {
     // Differentiate W S W' holding W fixed at the evaluation point. For
     // delta = (perturbed phi - phi) / root^2 the diagonal is 1 - 2 phi delta.
     // Entry i < j is left_i times the intervening correlations times right_j.
-    fn spatial_times(&self, v: &[f64], s: Option<usize>, t: Option<usize>) -> Vec<f64> {
+    fn spatial_times(
+        &self,
+        v: &[f64],
+        s: Option<usize>,
+        t: Option<usize>,
+        variance: Dual,
+    ) -> Vec<f64> {
         let mut out = vec![0.0; v.len()];
         let th = seeded(&self.th, s, t);
         let extract = |x: Dual| {
-            let y = th(0).mul(x);
+            let y = variance.mul(x);
             match (s, t) {
                 (_, Some(_)) => y.ab,
                 (Some(_), _) => y.a,
@@ -923,12 +945,14 @@ impl Long {
             // S = variance times a correlation matrix independent of the variance.
             _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
             CovType::SpExp | CovType::SpPow => {
-                -2.0 * self
-                    .transitions
-                    .iter()
-                    .flatten()
-                    .map(|p| p.phi * p.second)
-                    .sum::<f64>()
+                self.border.as_ref().map_or(0.0, |b| b.second)
+                    - 2.0
+                        * self
+                            .transitions
+                            .iter()
+                            .flatten()
+                            .map(|p| p.phi * p.second)
+                            .sum::<f64>()
             }
             CovType::Ar1 => {
                 let beside: f64 = self.t[1]
@@ -973,6 +997,7 @@ mod tests {
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
             transitions: vec![],
+            border: None,
             kron: None,
             th,
             start: 0,
@@ -1346,7 +1371,13 @@ mod tests {
     fn line_neighbors_use_all_axes_and_count_signed_zero_ties() {
         let coords = [3.0, -0.0, 1.0, 0.0].map(|t| vec![8.0, 3.0 * t, -4.0 * t]);
         let mut near = Vec::new();
-        nearest(&coords, &[0, 1, 2], 1.0, &mut near);
+        nearest(
+            &coords,
+            &[0, 1, 2],
+            &layout(&coords, &[0, 1, 2]).unwrap(),
+            1.0,
+            &mut near,
+        );
         assert_eq!(near, [5.0, 5.0, 10.0]);
         let range = 5.0 / 2_f64.ln();
         relative(
@@ -1354,7 +1385,13 @@ mod tests {
             20.0 / 3.0 / 2_f64.ln(),
         );
         near.clear();
-        nearest(&coords, &[0, 1, 2, 3], 1.0, &mut near);
+        nearest(
+            &coords,
+            &[0, 1, 2, 3],
+            &layout(&coords, &[0, 1, 2, 3]).unwrap(),
+            1.0,
+            &mut near,
+        );
         assert_eq!(near, [5.0, 5.0, 5.0, 10.0]);
         let order = coordinate_order(&coords, &[0, 1, 2, 3]);
         for (kind, rate) in [(CovType::SpExp, range), (CovType::SpPow, 0.5_f64.powf(0.2))] {
@@ -1369,7 +1406,13 @@ mod tests {
     fn nearest_distinct_positions_count_each_member_of_a_tie() {
         let coords = [4.0, 7.0, 4.0, 0.0, 2.0, 4.0].map(|x| vec![x]);
         let mut near = Vec::new();
-        nearest(&coords, &[2, 1, 0, 4, 3, 5], 2.0, &mut near);
+        nearest(
+            &coords,
+            &[2, 1, 0, 4, 3, 5],
+            &layout(&coords, &[2, 1, 0, 4, 3, 5]).unwrap(),
+            2.0,
+            &mut near,
+        );
         assert_eq!(near, [1.0, 1.0, 1.0, 1.0, 1.0, 1.5]);
     }
 
@@ -1423,14 +1466,37 @@ mod tests {
     }
 
     #[test]
-    fn spatial_matches_dense_products_and_traces_in_input_order() {
-        for diagonal in [false, true] {
-            check_spatial(CovType::SpExp, 1.75, 1e170, diagonal);
-            check_spatial(CovType::SpPow, 0.63, 1.0, diagonal);
+    fn extra_site_preserves_small_gaps_and_unweighted_anchor() {
+        for gap in [1e-75, 0.25] {
+            let mut coords: Vec<_> = (0..6).map(|i| vec![i as f64, i as f64, 0.0]).collect();
+            coords.push(vec![0.0, 0.0, gap]);
+            let mut b = unit_weight_block(CovType::SpExp, vec![1.0, 2.0], 7);
+            b.transitions = transitions(b.covtype, &b.th, &b.order[..6], |i| &coords[i], 1.0);
+            b.border = Some(Box::new(
+                border::Border::new(&b, 6, |i| &coords[i], 1.0).unwrap(),
+            ));
+            let mut x = [0.0; 7];
+            x[6] = gap.sqrt();
+            if gap < f64::EPSILON {
+                relative(b.innovations(&x, 0.0)[6], 1.0);
+            }
+            b.root_g[0] = 1e150;
+            b.root_g[6] = 1e-100;
+            x[0] = 1e-200;
+            x[6] = 0.0;
+            relative(b.residual(&x)[6], (-gap / 2.0).exp() * 1e-100);
         }
     }
 
-    fn check_spatial(kind: CovType, r: f64, unit: f64, diagonal: bool) {
+    #[test]
+    fn spatial_matches_dense_products_and_traces_in_input_order() {
+        for (diagonal, offset) in [(false, 0.0), (true, 0.0), (true, 0.5), (true, 2.0)] {
+            check_spatial(CovType::SpExp, 1.75, 1e170, diagonal, offset);
+            check_spatial(CovType::SpPow, 0.63, 1.0, diagonal, offset);
+        }
+    }
+
+    fn check_spatial(kind: CovType, r: f64, unit: f64, diagonal: bool, offset: f64) {
         use crate::mixed::{cholesky_inverse, product, trace_product};
         let pos: [f64; 6] = [2.4, -0.5, 0.0, 8.5, -1.0, 2.35];
         let roots = [2.0, 0.5, 0.8, 1.25, 1.0, 1.5];
@@ -1443,7 +1509,7 @@ mod tests {
                 (-d / r).exp()
             }
         };
-        let coords = pos.map(|p| {
+        let mut coords = pos.map(|p| {
             if diagonal {
                 let t = p * unit * 0.5;
                 vec![7.0, t, -t, t, -t]
@@ -1451,11 +1517,20 @@ mod tests {
                 vec![p * unit]
             }
         });
+        coords[2][0] += offset * unit;
+        let (order, extra) = layout(&coords, &[0, 1, 2, 3, 4, 5]).unwrap();
+        assert_eq!(extra, (offset != 0.0).then_some(2));
         let mut block = unit_weight_block(kind, vec![v, r], x.len());
         block.start = 2;
-        block.order = coordinate_order(&coords, &[0, 1, 2, 3, 4, 5]);
+        block.transitions = transitions(kind, &block.th, &order, |i| &coords[i], unit);
+        block.order = order;
+        block.order.extend(extra);
         block.root_g = block.order.iter().map(|&i| roots[i]).collect();
-        block.transitions = transitions(kind, &block.th, &block.order, |i| &coords[i], unit);
+        if let Some(i) = extra {
+            block.border = Some(Box::new(
+                border::Border::new(&block, i, |j| &coords[j], unit).unwrap(),
+            ));
+        }
         let block = block.factor().unwrap();
         // Differentiate each pair's covariance directly in the original order.
         let dense = |what| -> Vec<Vec<f64>> {
@@ -1463,7 +1538,8 @@ mod tests {
                 .map(|i| {
                     (0..x.len())
                         .map(|j| {
-                            let d = (pos[i] - pos[j]).abs();
+                            let dy = if (i == 2) != (j == 2) { offset } else { 0.0 };
+                            let d = (pos[i] - pos[j]).hypot(dy);
                             let c = corr(d) / roots[i] / roots[j];
                             let (u, k) = if kind == CovType::SpPow {
                                 (d, 1.0)
@@ -1490,7 +1566,14 @@ mod tests {
         // the input basis and put the dense derivatives into the fit basis.
         let mut w = vec![vec![0.0; x.len()]; x.len()];
         w[4][4] = roots[4];
-        for pair in [4, 1, 2, 5, 0, 3].windows(2) {
+        let mut line = vec![4, 1, 2, 5, 0, 3];
+        if let Some(i) = extra {
+            line.retain(|&j| j != i);
+            // W' W = v B^-1 and only row i of W touches column i.
+            let scale = (v / inv[i][i]).sqrt();
+            w[i] = inv[i].iter().map(|a| a * scale).collect();
+        }
+        for pair in line.windows(2) {
             let (i, j) = (pair[0], pair[1]);
             let phi = corr(pos[j] - pos[i]);
             let root = (1.0 - phi * phi).sqrt();

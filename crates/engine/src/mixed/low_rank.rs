@@ -785,6 +785,7 @@ mod tests {
             repeated: Some((group.clone(), levels)),
             long_kron: first.max(second) > LARGEST_GROUP,
             coords: vec![],
+            spatial_lines: HashMap::new(),
             g: (0..n).map(|i| 0.75 + (i % 5) as f64 * 0.25).collect(),
             mult: vec![],
             groups,

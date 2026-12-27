@@ -931,6 +931,7 @@ mod tests {
             long_kron: group.iter().filter(|&&g| g == 1).count() > crate::mixed::LARGEST_GROUP,
             repeated: Some((group, levels)),
             coords: vec![],
+            spatial_lines: Default::default(),
             g: (0..n).map(|i| 0.6 + (i % 9) as f64 * 0.21).collect(),
             mult: vec![],
             groups: vec![(0..n).rev().collect()],

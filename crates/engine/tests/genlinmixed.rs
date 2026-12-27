@@ -507,7 +507,7 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require the subject's SPCOORDS points to lie exactly on a straight line"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most one measurement per subject to lie exactly on a straight line in SPCOORDS"),
         "{error}"
     );
 }
@@ -538,8 +538,14 @@ fn long_spatial_lines_match_distance_along_each_subject() {
             ),
         ] {
             let line = fit.replace("pos", "origin u v");
-            let bent = format!("{data}IF id=1 AND wave=1500 u={}.\n", 18000_f64.next_up());
-            assert!(crate::common::fails_on(&bent, &line).contains("2000"));
+            let bent = format!(
+                "{data}IF id=1 AND wave=1500 u={}.\nIF id=1 AND wave=1503 u={}.\n",
+                18000_f64.next_up(),
+                18036_f64.next_down()
+            );
+            assert!(crate::common::fails_on(&bent, &line).contains(
+                "Both spatial types require all but at most one measurement per subject to lie exactly on a straight line in SPCOORDS"
+            ));
             for order in ["", "COMPUTE k=MOD(31*wave,2001).\nSORT CASES BY k (D).\n"] {
                 let results = |cmd: &str| {
                     let (engine, tables) = run_engine(&format!("{data}{order}{cmd}"));
@@ -560,6 +566,71 @@ fn long_spatial_lines_match_distance_along_each_subject() {
                 let expected = results(&fit);
                 for (got, want) in results(&line).into_iter().zip(expected) {
                     close_to(got, want, 1e-10, &line);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn long_spatial_single_extra_site() {
+    // The survey line has spacing 5. The extra station is 2.5 from station 1000,
+    // perpendicular to the line. A dense Cholesky fit used all pairwise distances
+    // and profiled the fixed effects and variance out of the restricted likelihood.
+    let mut data = String::from(
+        "DATA LIST FREE /id wave u v x y w.\nBEGIN DATA.\n1 0 3002 -3998.5 -5 3.5 1\n",
+    );
+    for i in 1..=2000 {
+        let t = f64::from(i);
+        let x = i % 11 - 5;
+        let y = 2.0 + 0.3 * f64::from(x) + (t / 3.0).sin() + (2.0 * t).cos();
+        let w = 1.0 + f64::from(i % 5) / 8.0;
+        data.push_str(&format!("1 {i} {} {} {x} {y} {w}\n", 3 * i, -4 * i));
+    }
+    data.push_str("END DATA.\n");
+    for (shape, rate, se, start) in [
+        ("SP_EXPONENTIAL", 3.73621455098, 0.23002473, 7.20987026931),
+        ("SP_POWER", 0.76517510016, 0.01260874, 0.87049022342),
+    ] {
+        for fit in [
+            format!(
+                "MIXED y BY wave WITH x /REGWGT=w /FIXED=x
+                 /REPEATED=wave | SUBJECT(id) COVTYPE({shape}) SPCOORDS(u v)
+                 /CRITERIA PCONVERGE(1E-8,RELATIVE) /PRINT SOLUTION TESTCOV HISTORY /SAVE=PRED(pred)."
+            ),
+            format!(
+                "GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave
+                 COVARIANCE_TYPE={shape} SPCOORDS=u v /FIELDS TARGET=y ANALYSIS_WEIGHT=w
+                 /FIXED EFFECTS=x /BUILD_OPTIONS PCONVERGE=1E-8(RELATIVE) /SAVE PREDICTED_VALUES(pred)."
+            ),
+        ] {
+            for order in ["", "SORT CASES BY wave (D).\n"] {
+                let (engine, tables) = run_engine(&format!("{data}{order}{fit}"));
+                assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+                if fit.starts_with("MIXED") {
+                    let history = table(&tables, "Iteration History");
+                    close(crate::common::number(&history.rows[0][5]), start, "start");
+                }
+                close_to(
+                    nth(&tables, "Information Criteria", 0, "Value"),
+                    5575.4317573538,
+                    1e-10,
+                    &fit,
+                );
+                let cov = "Estimates of Covariance Parameters";
+                close(nth(&tables, cov, 0, "Estimate"), 1.25497357268, &fit);
+                close(nth(&tables, cov, 0, "Std. Error"), 0.04255257, &fit);
+                close(nth(&tables, cov, 1, "Estimate"), rate, &fit);
+                close(nth(&tables, cov, 1, "Std. Error"), se, &fit);
+                let (intercept, slope) = (2.00088451624, 0.29925457563);
+                estimates(
+                    &tables,
+                    &[("Intercept", intercept, 0.02923144074), ("x", slope, 0.00760332682)],
+                );
+                for i in 0..=2000 {
+                    let wave = if order.is_empty() { i } else { 2000 - i };
+                    let x = (wave % 11) as f64 - 5.0;
+                    close(saved(&engine, "pred", i), intercept + slope * x, &fit);
                 }
             }
         }

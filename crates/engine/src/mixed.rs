@@ -35,7 +35,7 @@
 //! - V is block diagonal over the sets of cases that no covariance links. A set of more than
 //!   2000 cases (a RANDOM without SUBJECT, or crossed ones, can link all) is taken exactly in the
 //!   Woodbury form of low_rank.rs. Larger REPEATED blocks use diagonal structures or the
-//!   AR1, ARMA11, CS, CSR, UN_AR1, UN_CS and straight-line SP_EXPONENTIAL and SP_POWER solvers in long.rs.
+//!   AR1, ARMA11, CS, CSR, UN_AR1, UN_CS and spatial SP_EXPONENTIAL and SP_POWER solvers in long.rs.
 //! - Starting values: the residual variance s^2 of the fixed model fitted by least squares;
 //!   every variance starts at s^2 / (K + 1) for K RANDOM subcommands, covariances and
 //!   correlations at 0.
@@ -948,6 +948,8 @@ struct Model {
     long_kron: bool,
     /// The SPCOORDS values of every case for a spatial residual structure, else empty.
     coords: Vec<Vec<f64>>,
+    /// Indexed by the first case. Both grouping passes retain the order within a subject.
+    spatial_lines: HashMap<usize, long::Layout>,
     /// Regression weights.
     g: Vec<f64>,
     /// How many identical copies of each row the frequency weights stand for; empty when every
@@ -3945,6 +3947,7 @@ impl Engine {
         // the residual block comes first; its size is known once REPEATED is read
         let mut warnings = Vec::new();
         let mut long_kron = false;
+        let mut spatial_lines = HashMap::new();
         let repeated = match &command.repeated {
             Some(rep) => {
                 let subject_cols: Vec<&Vec<Option<Key>>> =
@@ -4014,10 +4017,16 @@ impl Engine {
                         .iter()
                         .filter(|m| m.len() > LARGEST_GROUP)
                         .filter(|m| {
-                            !long::structured(covtype)
-                                || covtype.is_spatial()
-                                    && coord_vars.len() > 1
-                                    && !long::on_line(&coords, m)
+                            if !long::structured(covtype) {
+                                return true;
+                            }
+                            if covtype.is_spatial() {
+                                let Some(line) = long::layout(&coords, m) else {
+                                    return true;
+                                };
+                                spatial_lines.insert(m[0], line);
+                            }
+                            false
                         })
                         .map(Vec::len)
                         .max()
@@ -4034,7 +4043,7 @@ impl Engine {
                         )
                     };
                     return Err(Error(format!(
-                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}. Both spatial types require the subject's SPCOORDS points to lie exactly on a straight line"
+                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}. Both spatial types require all but at most one measurement per subject to lie exactly on a straight line in SPCOORDS"
                     )));
                 }
                 // each GROUPING level's block covers the levels its cases have, numbered in
@@ -4071,7 +4080,13 @@ impl Engine {
                         let (mut near, mut all) = (Vec::new(), Vec::new());
                         for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
                             if members.len() > LARGEST_GROUP {
-                                long::nearest(&coords, members, 1.0, &mut near);
+                                long::nearest(
+                                    &coords,
+                                    members,
+                                    &spatial_lines[&members[0]],
+                                    1.0,
+                                    &mut near,
+                                );
                                 continue;
                             }
                             for &a in members {
@@ -4124,7 +4139,13 @@ impl Engine {
                             // A positive gap that rounds to zero still counts in the mean.
                             for members in subjects.iter().filter(|m| res_group[m[0]] == gl) {
                                 if members.len() > LARGEST_GROUP {
-                                    long::nearest(&coords, members, unit, &mut near);
+                                    long::nearest(
+                                        &coords,
+                                        members,
+                                        &spatial_lines[&members[0]],
+                                        unit,
+                                        &mut near,
+                                    );
                                     continue;
                                 }
                                 for &a in members {
@@ -4401,6 +4422,7 @@ impl Engine {
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
             coords,
+            spatial_lines,
             g: d.g.clone(),
             mult: if copies.iter().any(|&f| f != 1.0) {
                 copies.clone()

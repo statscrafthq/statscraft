@@ -48,7 +48,7 @@ Without DISTRIBUTION a scale target is NORMAL, and one with TRIALS or a categori
 
 Cases whose target does not fit the distribution, or that miss a field, the offset or a weight above 0, are left out. The fit linearizes the model around the current means and fits the linear mixed model of the working target with the weights that follow from the variance function, by restricted likelihood as MIXED does, then updates the means with the predicted random effects, until no covariance parameter changes by more than PCONVERGE relative to its size. REPEATED\_MEASURES orders the cases of each subject by these fields and lets their residuals be correlated as COVARIANCE\_TYPE says; a model with neither is a generalized linear model of the fixed effects. A subject of more than 2000 repeated measures needs COVARIANCE\_TYPE IDENTITY, DIAGONAL, VARIANCE\_COMPONENTS, AR1, ARMA11, COMPOUND\_SYMMETRY, UN\_AR1, UN\_CS, SP\_EXPONENTIAL or SP\_POWER.
 
-For both spatial types, the SPCOORDS points of each subject with more than 2000 cases must lie exactly on a straight line. The line can differ by subject.
+For both spatial types, each subject with more than 2000 cases can have one measurement off a straight line in SPCOORDS. All other points must lie exactly on that line. The fit uses the actual distances to the extra measurement.
 
 These fits avoid storing the full residual matrix. UN\_AR1 and UN\_CS fit the observed pairs.
 
