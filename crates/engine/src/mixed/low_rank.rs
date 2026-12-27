@@ -798,6 +798,15 @@ mod tests {
     }
 
     #[test]
+    fn zero_derivative_product_preserves_nonfinite_entries() {
+        let b = vec![vec![0.0, -0.0]; 3];
+        let mut a = vec![vec![1.0, -2.0, f64::MAX]];
+        assert_eq!(product(&a, &b), [vec![0.0, 0.0]]);
+        a[0][2] = f64::INFINITY;
+        assert!(product(&a, &b)[0].iter().all(|x| x.is_nan()));
+    }
+
+    #[test]
     fn dense_spatial_trace_pairs_with_a_shared_random_slope() {
         let n = 8;
         let mut m = pair(CovType::Ar1, 2001, n, true);
@@ -817,10 +826,10 @@ mod tests {
         let subset: Vec<_> = std::iter::once(0).chain(2001..2001 + n).collect();
         let v = |what| m.matrix(&subset, &th, what);
         let (inv, _) = cholesky_inverse(&v(What::Value)).unwrap();
-        let ds = [2, 3].map(|s| m.derivative(&lr, &th, cases, What::D1(s)));
-        let ws = [2, 3].map(|s| product(&inv, &v(What::D1(s))));
-        for s in 0..2 {
-            for t in s..2 {
+        let ds = [0, 1, 2, 3].map(|s| m.derivative(&lr, &th, cases, What::D1(s)));
+        let ws = [0, 1, 2, 3].map(|s| product(&inv, &v(What::D1(s))));
+        for s in 0..4 {
+            for t in s.max(2)..4 {
                 let expected = trace_product(&ws[s], &ws[t]);
                 assert!((lr.trace2(&ds[s], &ds[t]) - expected).abs() < 1e-10);
             }

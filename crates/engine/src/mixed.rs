@@ -1119,6 +1119,10 @@ fn cross(a: &Matrix, b: &Matrix) -> Matrix {
 
 fn product(a: &Matrix, b: &Matrix) -> Matrix {
     let q = b.first().map_or(0, Vec::len);
+    // A parameter from another covariance group gives a zero derivative here.
+    if b.iter().flatten().all(|&y| y == 0.0) && a.iter().flatten().all(|x| x.is_finite()) {
+        return vec![vec![0.0; q]; a.len()];
+    }
     a.iter()
         .map(|row| {
             let mut out = vec![0.0; q];
