@@ -574,6 +574,33 @@ fn problems_are_reported() {
 }
 
 #[test]
+fn reaching_the_iteration_limit_only_warns_if_neither_stress_criterion_was_met() {
+    let data = "DATA LIST FREE /a b c.\nBEGIN DATA.\n3 7 2\n4 2 6\n8 1 4\n2 5 7\nEND DATA.\n";
+    let fit = |steps, minimum, difference| {
+        run_parts(&[
+            data,
+            &format!(
+                "PREFSCAL a b c /CONDITION=UNCONDITIONAL /TRANSFORMATION=NONE \
+                 /CRITERIA=MAXITER({steps}) MINSTRESS({minimum}) DIFFSTRESS({difference}) \
+                 /PRINT=HISTORY."
+            ),
+        ])
+        .unwrap()
+    };
+    let (tables, engine) = fit(1, 0.0, 0.0);
+    let rows = &table(&tables, "Iteration History").rows;
+    // Twice the root of the squared distance error divided by the sum of squared inputs.
+    assert_eq!(rows.len(), 2);
+    close(number(&rows[0][1]), 0.249354911, "start");
+    close(number(&rows[1][1]), 0.223807944, "first step");
+    assert!(engine.warnings().iter().any(|w| w.contains("MAXITER(1)")));
+    for (steps, minimum, difference) in [(1, 0.23, 0.0), (1, 0.0, 0.12), (0, 0.0, 0.0)] {
+        let (_, engine) = fit(steps, minimum, difference);
+        assert!(engine.warnings().is_empty());
+    }
+}
+
+#[test]
 fn smooth_runs_as_ordinal_and_says_so() {
     let (smooth, engine) = run_parts(&[
         TASTE,

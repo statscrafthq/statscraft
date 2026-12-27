@@ -25,7 +25,7 @@ use crate::means::is_valid;
 use crate::npar_tests::text;
 use crate::plot::{CaseGroup, CaseValues, Plot, Point, PointGroup};
 use crate::proxscal::{coordinates, label_of, space_weights, titled};
-use crate::unfolding::{Entry, Fit, Kind, MEASURES, Unfolding};
+use crate::unfolding::{Entry, Fit, Kind, MEASURES, Stop, Unfolding};
 use crate::{Cell, Chart, Engine, Error, Table};
 use statscraft_data::{Dataset, Values, Variable};
 use statscraft_syntax::{
@@ -535,12 +535,18 @@ impl Engine {
                     best
                 }
             };
-            if fit.stopped {
-                warnings.push(format!(
+            match fit.stop {
+                Stop::Disconnected => warnings.push(format!(
                     "PREFSCAL: the iterations in {p} dimensions stopped after {}, as the weights of a \
                      step left the row and column objects apart",
                     fit.history.len() - 1
-                ));
+                )),
+                Stop::Limit if criteria.max_iterations > 0 => warnings.push(format!(
+                    "PREFSCAL: the fit in {p} dimensions reached MAXITER({}) before convergence. \
+                     Results use the last iteration.",
+                    criteria.max_iterations
+                )),
+                Stop::Stress | Stop::Limit => {}
             }
             let solution = mds::Solution {
                 z: fit.z.clone(),

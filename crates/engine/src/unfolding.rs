@@ -72,6 +72,13 @@ pub(crate) struct Unfolding {
     pub lambda: f64,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Stop {
+    Stress,
+    Limit,
+    Disconnected,
+}
+
 /// One solution: the common space (rows, then columns), the space weights, the transformed
 /// proximities by entry and per iteration [penalized stress, stress part, penalty part].
 #[derive(Debug, Clone)]
@@ -82,8 +89,7 @@ pub(crate) struct Fit {
     pub a: Vec<Matrix>,
     pub gamma: Vec<f64>,
     pub history: Vec<[f64; 3]>,
-    /// The iterations stopped early as the weights of a step left the objects apart.
-    pub stopped: bool,
+    pub stop: Stop,
 }
 
 impl Fit {
@@ -481,15 +487,16 @@ impl Unfolding {
         let mut now = self.parts(&gamma, &d);
         let mut history = vec![now];
         let fixed = self.kind == Kind::None;
-        let mut stopped = false;
+        let mut stop = Stop::Limit;
         for _ in 0..criteria.max_iterations {
             if now[0] <= criteria.min_stress {
+                stop = Stop::Stress;
                 break;
             }
             let (problem, dhat) = self.problem(&gamma);
             let laplacians: Vec<Matrix> = problem.w.iter().map(mds::laplacian).collect();
             let Some((v, vinv)) = mds::mean_laplacian(&problem) else {
-                stopped = true;
+                stop = Stop::Disconnected;
                 break;
             };
             let same = model == Model::Identity;
@@ -536,6 +543,7 @@ impl Unfolding {
             now = next;
             history.push(now);
             if now[0] <= criteria.min_stress || gain <= criteria.diff_stress * now[0] {
+                stop = Stop::Stress;
                 break;
             }
         }
@@ -545,7 +553,7 @@ impl Unfolding {
             a,
             gamma,
             history,
-            stopped,
+            stop,
         }
     }
 

@@ -3406,6 +3406,10 @@ fn walk_data() -> statscraft_data::Dataset {
 /// The warnings the dialogs of the walk with the least they need give, as (dialog title, a
 /// part of the warning). The walk's own data makes them: nothing else may warn.
 const MINIMAL_WARNINGS: &[(&str, &str)] = &[
+    (
+        "Multidimensional Unfolding (PREFSCAL)",
+        "reached MAXITER(5000) before convergence",
+    ),
     ("Binomial Test", "give a cut point or two values to test it"),
     // three two-level factors in four profiles: the fit reproduces every preference
     ("Conjoint", "as many terms, with the constant"),
@@ -3432,6 +3436,10 @@ const MINIMAL_WARNINGS: &[(&str, &str)] = &[
 /// A warning not named here fails the walk, and a name that no dialog walked gives fails it
 /// too, so that the list cannot go stale.
 const MAXIMAL_WARNINGS: &[(&str, &str)] = &[
+    (
+        "Multidimensional Unfolding (PREFSCAL)",
+        "reached MAXITER(20) before convergence",
+    ),
     (
         "Bivariate Correlations",
         "BOOTSTRAP: in some resamples the procedure gave no value",

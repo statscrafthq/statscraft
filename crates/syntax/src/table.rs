@@ -3226,7 +3226,9 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  space is then not centered, scaled or rotated, so the fixed coordinates come out as given, and\n\
                  restrictions go with MODEL=IDENTITY only. DIMENSIONS solves\n\
                  from max down to min. Iterations stop after MAXITER, at MINSTRESS, or when the penalized stress\n\
-                 falls by no more than DIFFSTRESS times its value.\n\
+                 falls by no more than DIFFSTRESS times its value. MAXITER(0) shows the starting configuration.\n\
+                 If a positive iteration limit is reached before convergence, the results use the last\n\
+                 iteration and a warning identifies the affected dimension count.\n\
                  Tables: Case Processing Summary; Measures (penalized stress with its stress and penalty parts;\n\
                  with MEASURES also normalized stress, Kruskal's Stress-I and II, Young's S-Stress-I and II,\n\
                  dispersion and variance accounted for, recovered preference orders, the mean Spearman rho and\n\

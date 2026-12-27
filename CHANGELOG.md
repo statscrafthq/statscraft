@@ -6,7 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## 0.73.2 (2026-12-27)
 
-PREFSCAL runs faster on large tables. The Windows installation guide now explains how to verify the publisher before running the installer.
+PREFSCAL runs faster on large tables and warns when it reaches the iteration limit before convergence. The Windows installation guide now explains how to verify the publisher before running the installer.
 
 ## 0.73.1 (2026-12-27)
 
