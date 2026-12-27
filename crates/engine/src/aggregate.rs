@@ -94,15 +94,73 @@ fn pick<T: PartialOrd>(function: F, mut values: impl Iterator<Item = T>) -> Opti
     }
 }
 
+// A product in units of 2^(2 * UNIT) needs at most 106 significand bits.
+// Divide before rounding so the sum and the mean can each stand on their own.
+fn wide_sum_and_mean(cells: &[(f64, f64)]) -> (Option<f64>, Option<f64>) {
+    use crate::binary::{UNIT, parts, ratio};
+    use num_bigint::BigInt;
+
+    let mut sum = BigInt::ZERO;
+    let mut total = BigInt::ZERO;
+    for &(x, w) in cells {
+        if !x.is_finite() || !w.is_finite() {
+            return (None, None);
+        }
+        let (value, i) = parts(x);
+        let (weight, j) = parts(w);
+        sum += BigInt::from(value * weight) << (i + j);
+        total += BigInt::from(weight) << j;
+    }
+    let report = |denominator: &BigInt, shift| {
+        let v = ratio(sum.clone(), denominator, shift);
+        (v.is_finite() && (v != 0.0 || sum == BigInt::ZERO)).then_some(v)
+    };
+    let mean = if total > BigInt::ZERO {
+        report(&total, UNIT)
+    } else {
+        None
+    };
+    (report(&BigInt::from(1), 2 * UNIT), mean)
+}
+
+pub(crate) fn sum_and_mean(cells: &[(f64, f64)]) -> (Option<f64>, Option<f64>) {
+    if cells.is_empty() {
+        return (None, None);
+    }
+    let (mut sum, mut total) = (-0.0, 0.0);
+    let (mut smallest, mut largest) = (f64::INFINITY, 0.0_f64);
+    for &(x, w) in cells {
+        let product = x * w;
+        sum += product;
+        total += w;
+        if x != 0.0 && w != 0.0 {
+            smallest = smallest.min(product.abs());
+            largest = largest.max(product.abs());
+        }
+    }
+    let mean = (total > 0.0).then(|| sum / total);
+    // A small term lost before larger terms cancel can be the whole result.
+    if !sum.is_finite()
+        || !total.is_finite()
+        || smallest < f64::MIN_POSITIVE
+        || smallest.min(sum.abs()) < largest * f64::EPSILON
+        || mean.is_some_and(|v| !v.is_finite() || (sum != 0.0 && v.abs() < f64::MIN_POSITIVE))
+    {
+        return wide_sum_and_mean(cells);
+    }
+    (Some(sum), mean)
+}
+
 /// SUM, MEAN, SD and MEDIAN of the valid (value, weight) pairs of one group. A result too
 /// large for a number is system-missing.
 pub(crate) fn statistic(function: F, cells: &[(f64, f64)]) -> Option<f64> {
-    let total: f64 = cells.iter().map(|(_, w)| w).sum();
-    let sum: f64 = cells.iter().map(|(x, w)| x * w).sum();
     let result = match function {
-        F::Sum => (!cells.is_empty()).then_some(sum),
-        F::Mean => (total > 0.0).then(|| sum / total),
-        F::Sd => (total > 1.0).then(|| (shifted_squares(cells, 2) / (total - 1.0)).sqrt()),
+        F::Sum => sum_and_mean(cells).0,
+        F::Mean => sum_and_mean(cells).1,
+        F::Sd => {
+            let total: f64 = cells.iter().map(|(_, w)| w).sum();
+            (total > 1.0).then(|| (shifted_squares(cells, 2) / (total - 1.0)).sqrt())
+        }
         _ => median(cells),
     };
     result.filter(|value| value.is_finite())

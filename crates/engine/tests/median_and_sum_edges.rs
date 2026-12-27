@@ -78,10 +78,21 @@ fn a_sum_beyond_the_largest_number_is_empty_and_the_sum_of_nothing_is_zero() {
 BEGIN DATA.
 1E308 . 1 1E308 . 1
 END DATA.
-DESCRIPTIVES x z /STATISTICS=SUM.
-FREQUENCIES x /FORMAT=NOTABLE /STATISTICS=SUM.
-MEANS x BY g /CELLS=SUM.
+DESCRIPTIVES x z /STATISTICS=MEAN SUM.
+FREQUENCIES x /FORMAT=NOTABLE /STATISTICS=MEAN SUM.
+MEANS x BY g /CELLS=MEAN SUM.
 ");
+    for mean in [
+        cell(&tables, "Descriptive Statistics", "x", "Mean"),
+        cell(&tables, "Statistics", "Mean", "x"),
+        cell(&tables, "Report", "Total", "Mean"),
+    ] {
+        assert_eq!(mean, Cell::Number(1e308));
+    }
+    assert_eq!(
+        cell(&tables, "Descriptive Statistics", "z", "Mean"),
+        Cell::Empty
+    );
     assert_eq!(
         cell(&tables, "Descriptive Statistics", "x", "Sum"),
         Cell::Empty
@@ -92,4 +103,86 @@ MEANS x BY g /CELLS=SUM.
     );
     assert_eq!(cell(&tables, "Statistics", "Sum", "x"), Cell::Empty);
     assert_eq!(cell(&tables, "Report", "Total", "Sum"), Cell::Empty);
+}
+
+#[test]
+fn a_representable_remainder_survives_cancellation_in_either_order() {
+    for values in ["1E308 1E308 -1E308 -1E308 1", "1 -1E308 1E308 -1E308 1E308"] {
+        let tables = run(&format!(
+            "DATA LIST FREE /x.
+BEGIN DATA.
+{values}
+END DATA.
+DESCRIPTIVES x /STATISTICS=MEAN SUM.
+"
+        ));
+        assert_eq!(
+            cell(&tables, "Descriptive Statistics", "x", "Sum"),
+            Cell::Number(1.0)
+        );
+        assert_eq!(
+            cell(&tables, "Descriptive Statistics", "x", "Mean"),
+            Cell::Number(0.2)
+        );
+    }
+}
+
+#[test]
+fn weighted_sum_and_mean_round_independently() {
+    let tiny = Cell::Number(f64::from_bits(1));
+    for (rows, sum, mean) in [
+        ("1E150 1E180 3E150 1E180", Cell::Empty, Cell::Number(2e150)),
+        (
+            "1E-150 1E-180 3E-150 1E-180",
+            Cell::Empty,
+            Cell::Number(2e-150),
+        ),
+        ("5E-324 .5 5E-324 .5", tiny.clone(), tiny.clone()),
+        ("5E-324 1 0 2", tiny, Cell::Empty),
+        (
+            "1E150 1E180 -1E150 1E180",
+            Cell::Number(0.0),
+            Cell::Number(0.0),
+        ),
+    ] {
+        let tables = run(&format!(
+            "DATA LIST FREE /x w.
+BEGIN DATA.
+{rows}
+END DATA.
+WEIGHT BY w.
+DESCRIPTIVES x /STATISTICS=MEAN SUM.
+"
+        ));
+        assert_eq!(
+            cell(&tables, "Descriptive Statistics", "x", "Mean"),
+            mean,
+            "{rows}"
+        );
+        assert_eq!(
+            cell(&tables, "Descriptive Statistics", "x", "Sum"),
+            sum,
+            "{rows}"
+        );
+    }
+}
+
+#[test]
+fn aggregate_can_divide_even_when_the_weight_total_overflows() {
+    let tables = run("DATA LIST FREE /x w.
+BEGIN DATA.
+1 1E308 3 1E308
+END DATA.
+WEIGHT BY w.
+AGGREGATE OUTFILE=* /m=MEAN(x) /s=SUM(x).
+DESCRIPTIVES m s /STATISTICS=MEAN.
+");
+    assert_eq!(
+        cell(&tables, "Descriptive Statistics", "m", "Mean"),
+        Cell::Number(2.0)
+    );
+    assert_eq!(
+        cell(&tables, "Descriptive Statistics", "s", "Mean"),
+        Cell::Empty
+    );
 }

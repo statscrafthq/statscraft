@@ -1,6 +1,6 @@
 //! DESCRIPTIVES: summary statistics of numeric variables and their z-scores.
 
-use crate::aggregate::statistic;
+use crate::aggregate::{statistic, sum_and_mean};
 use crate::format::{Stat as Kind, formats_of, procedure_format};
 use crate::{Cell, Engine, Error, Table};
 use statscraft_data::Dataset;
@@ -71,7 +71,7 @@ pub(crate) struct Summary {
 
 pub(crate) fn summarize(cells: &[(f64, f64)]) -> Summary {
     let w: f64 = cells.iter().map(|(_, w)| w).sum();
-    let mean = statistic(F::Mean, cells);
+    let (sum, mean) = sum_and_mean(cells);
     let sd = statistic(F::Sd, cells);
     let moment = |power: i32| crate::aggregate::shifted_squares(cells, power);
     // without spread neither skewness nor kurtosis nor their standard errors are computed; the
@@ -101,11 +101,7 @@ pub(crate) fn summarize(cells: &[(f64, f64)]) -> Summary {
         min: cells.iter().map(|(x, _)| *x).reduce(f64::min),
         max: cells.iter().map(|(x, _)| *x).reduce(f64::max),
         // the sum of no values is 0; a sum beyond the range of numbers is empty
-        sum: if cells.is_empty() {
-            Some(0.0)
-        } else {
-            statistic(F::Sum, cells)
-        },
+        sum: if cells.is_empty() { Some(0.0) } else { sum },
     }
 }
 

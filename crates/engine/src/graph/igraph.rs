@@ -542,10 +542,9 @@ fn reorder(chart: &mut Chart, variable: &str, list: &[(Cell, String)], plan: &Pl
 // Keep straight fit moments in binary units so rounding a prediction cannot
 // erase a small residual. Local fits need these units only across wide ranges.
 mod wide {
-    use super::{Coordinate, IgraphFit, Point, exponent, scale};
-    use num_bigint::{BigInt, Sign};
-
-    const UNIT: i32 = f64::MIN_EXP - f64::MANTISSA_DIGITS as i32;
+    use super::{Coordinate, IgraphFit, Point, exponent};
+    use crate::binary::{UNIT, parts, ratio};
+    use num_bigint::BigInt;
 
     fn needed(values: impl Iterator<Item = f64>) -> bool {
         let (mut lo, mut hi) = (i32::MAX, i32::MIN);
@@ -564,32 +563,9 @@ mod wide {
         needed(points.iter().map(|p| p.y)) || needed(points.iter().map(|p| p.x))
     }
 
-    fn parts(v: f64) -> (i128, usize) {
-        let e = exponent(v) - 52;
-        (scale(v, -e) as i128, (e - UNIT) as usize)
-    }
-
     fn units(v: f64) -> BigInt {
         let (m, shift) = parts(v);
         BigInt::from(m) << shift
-    }
-
-    // Round the quotient once, including when its last bit is subnormal.
-    fn ratio(n: BigInt, d: &BigInt, shift: i32) -> f64 {
-        if n == BigInt::ZERO {
-            return 0.0;
-        }
-        let (a, b) = (n.magnitude(), d.magnitude());
-        let e = a.bits() as i32 - b.bits() as i32;
-        let below = (a << (-e).max(0) as usize) < (b << e.max(0) as usize);
-        let unit = (shift + e - i32::from(below) - 52).max(UNIT);
-        let a = a << (shift - unit).max(0) as usize;
-        let b = b << (unit - shift).max(0) as usize;
-        let q = &a / &b;
-        let twice = (a - &q * &b) << 1usize;
-        let round = twice > b || (twice == b && q.bit(0));
-        let v = scale((u64::try_from(q).unwrap() + u64::from(round)) as f64, unit);
-        if n.sign() == Sign::Minus { -v } else { v }
     }
 
     // The common binary unit cancels between squared distances and bandwidth squared.

@@ -10,6 +10,7 @@ mod areg;
 mod arima;
 mod autorecode;
 mod bayes;
+mod binary;
 mod bootstrap;
 mod catpca;
 mod catpca_bootstrap;
