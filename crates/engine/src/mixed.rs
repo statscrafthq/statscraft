@@ -2930,7 +2930,11 @@ impl FixedPart<'_> {
             let size = lf
                 .iter()
                 .enumerate()
-                .map(|(j, v)| v.abs() * self.inf.e.a_inv[j][j].sqrt())
+                .filter(|(j, v)| **v != 0.0 && self.inf.e.a_inv[*j][*j] > 0.0)
+                .map(|(j, v)| {
+                    // Only the scale estimate is bounded, never the coefficient or its variance.
+                    (v.abs() * self.inf.e.a_inv[j][j].sqrt()).clamp(f64::MIN_POSITIVE, f64::MAX)
+                })
                 .chain(written.iter().map(|v| v.abs()))
                 .fold(0.0_f64, f64::max);
             kept.push((name, full, lf, lr, written, *constant, has_random, size));

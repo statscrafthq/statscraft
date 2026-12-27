@@ -3143,6 +3143,25 @@ fn only_the_unrepresentable_contrast_cells_are_blank() {
 }
 
 #[test]
+fn contrast_inference_survives_an_unrepresentable_standard_error() {
+    for (response, coefficient) in [(1, "5E-324"), (10, "1E308")] {
+        let (engine, t) = run(&format!(
+            "{LINE}COMPUTE y=y*{response}.\nMIXED y WITH x /FIXED=x /TEST='slope' x {coefficient}."
+        ));
+        assert_eq!(cell(&t, "Contrast Estimates", "L1", "Std. Error"), None);
+        assert!(
+            engine
+                .warnings()
+                .join(" ")
+                .contains("outside the numeric range")
+        );
+        assert!((nth(&t, "Contrast Estimates", 0, "L1", "t") - 24f64.sqrt()).abs() < 1e-10);
+        assert!((nth(&t, "Test Results", 0, "slope", "F") - 24.0).abs() < 1e-10);
+        assert!((nth(&t, "Test Results", 0, "slope", "Denominator df") - 4.0).abs() < 1e-10);
+    }
+}
+
+#[test]
 fn a_small_coefficient_does_not_make_an_aliased_effect_estimable() {
     let (engine, t) = run(&format!("{LINE}MIXED y BY x /FIXED=x /TEST=x 1E-170 0."));
     assert!(engine.warnings().join(" ").contains("not estimable"));
