@@ -2531,6 +2531,41 @@ struct FixedPart<'a> {
     dependent: &'a str,
 }
 
+// Center the exponents together so the joint test keeps its eigenvectors.
+// Only shorten gaps if the fourth powers cannot fit on a common scale.
+fn joint_scales(sizes: &[f64]) -> Vec<f64> {
+    let mut scales = vec![1.0; sizes.len()];
+    if sizes.iter().all(|s| *s == 0.0 || s.powi(4).is_normal()) {
+        return scales;
+    }
+    let mut powers: Vec<_> = sizes
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| **s > 0.0)
+        .map(|(i, s)| (s.log2().round() as i32, i))
+        .collect();
+    powers.sort_unstable();
+    let mut gap = f64::MAX_EXP / 2;
+    let span = |gap| {
+        powers
+            .windows(2)
+            .map(|p| (p[1].0 - p[0].0).min(gap))
+            .sum::<i32>()
+    };
+    // Leave room for sums and products in the variance gradient.
+    while span(gap) > f64::MAX_EXP / 2 - f64::MANTISSA_DIGITS as i32 {
+        gap /= 2;
+    }
+    let mut target = -span(gap) / 2;
+    let mut previous = powers[0].0;
+    for (power, i) in powers {
+        target += (power - previous).min(gap);
+        scales[i] = 2f64.powi((target - power).clamp(-1022, 1022));
+        previous = power;
+    }
+    scales
+}
+
 impl FixedPart<'_> {
     fn reduce(&self, l: &[f64]) -> Option<Vec<f64>> {
         self.fit
@@ -2874,21 +2909,57 @@ impl FixedPart<'_> {
                 (Some((_, build)), Some(given)) => build(given)?,
                 _ => (Vec::new(), Vec::new()),
             };
-            let Some(lf) = self.reduce(&full) else {
+            // Check estimability relative to the row, even below the absolute tolerance.
+            let size = full.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+            let normalized;
+            let check = if size > 0.0 && (size < 1.0 || !size.powi(4).is_normal()) {
+                normalized = full.iter().map(|x| x / size).collect::<Vec<_>>();
+                &normalized
+            } else {
+                &full
+            };
+            if !self.fit.estimable(check, &self.h) {
                 warnings.push(format!(
                     "TEST {title}: {name} is not estimable and is not tested"
                 ));
                 continue;
-            };
+            }
+            let lf = (self.coordinates)(&full);
             let has_random = random.is_some() && given.is_some();
-            kept.push((name, full, lf, lr, written, *constant, has_random));
+            // Match the coefficient to its parameter units before forming fourth powers.
+            let size = lf
+                .iter()
+                .enumerate()
+                .map(|(j, v)| v.abs() * self.inf.e.a_inv[j][j].sqrt())
+                .chain(written.iter().map(|v| v.abs()))
+                .fold(0.0_f64, f64::max);
+            kept.push((name, full, lf, lr, written, *constant, has_random, size));
         }
-        // a test where any tested row has coefficients after `|` treats all its rows alike,
-        // unadjusted
         let any_random = kept.iter().any(|row| row.6);
-        // the coefficients of each tested row for PRINT LMATRIX, numbered as below
+        let scales = joint_scales(&kept.iter().map(|row| row.7).collect::<Vec<_>>());
         let mut coefficients: Vec<(String, Vec<f64>)> = Vec::new();
-        for (name, full, lf, lr, written, constant, _) in kept {
+        for ((name, full, mut lf, mut lr, written, constant, _, size), joint_scale) in
+            kept.into_iter().zip(scales)
+        {
+            let scale = if size.powi(4).is_normal() {
+                1.0
+            } else {
+                crate::matrix_functions::unit_scale(size)
+            };
+            let scaled = |v: f64| v * joint_scale;
+            l.push((
+                lf.iter().copied().map(scaled).collect::<Vec<_>>(),
+                lr.iter()
+                    .map(|&(k, s, j, v)| (k, s, j, scaled(v)))
+                    .collect::<RandomRow>(),
+            ));
+            a.push(constant * joint_scale);
+            for x in &mut lf {
+                *x *= scale;
+            }
+            for (_, _, _, x) in &mut lr {
+                *x *= scale;
+            }
             if let Some((_, random_columns)) = lmatrix {
                 let mut column = full;
                 if any_random {
@@ -2916,25 +2987,37 @@ impl FixedPart<'_> {
                     "standard errors, df, confidence intervals and significances",
                 );
             }
-            let tv = (est - constant) / se;
+            let null = constant * scale;
+            let tv = (est - null) / se;
             let tc = t_crit(alpha, df);
-            let mut cells = vec![text(name)];
+            let mut lost = false;
+            let mut original = |value: f64| {
+                let v = value / scale;
+                if value.is_finite() && (!v.is_finite() || (v == 0.0 && value != 0.0)) {
+                    lost = true;
+                    f64::NAN
+                } else {
+                    v
+                }
+            };
+            let mut cells = vec![text(&name)];
             cells.extend(
                 [
-                    est,
+                    original(est),
                     constant,
-                    se,
+                    original(se),
                     df,
                     tv,
                     t_p(tv, df),
-                    est - tc * se,
-                    est + tc * se,
+                    original(est - tc * se),
+                    original(est + tc * se),
                 ]
                 .map(|v| number(Some(v))),
             );
+            if lost {
+                warnings.push(format!("MIXED: TEST {title}, {name}: results outside the numeric range in the requested units are blank."));
+            }
             rows.push(cells);
-            l.push((lf, lr));
-            a.push(constant);
         }
         let caption = format!("{title}. Dependent Variable: {}.", self.dependent);
         let mut out = Vec::new();

@@ -3063,6 +3063,95 @@ fn nth(tables: &[Table], title: &str, n: usize, row: &str, column: &str) -> f64 
         .unwrap_or_else(|| panic!("{title} {n}: no {row} / {column}"))
 }
 
+const LINE: &str = "DATA LIST FREE /x y.
+BEGIN DATA.
+-1 0
+-1 1
+-1 2
+1 4
+1 5
+1 6
+END DATA.
+";
+
+#[test]
+fn test_coefficients_and_null_values_share_the_same_units() {
+    // The slope is 2, the residual sum of squares is 4 and X'X is 6 times the identity.
+    for method in ["RESIDUAL", "SATTERTHWAITE", "KENWARDROGER"] {
+        for c in [1.0_f64, 1e-170, -1e160, 1e80, -1e-90] {
+            let (engine, t) = run(&format!(
+                "{LINE}MIXED y WITH x /FIXED=x /CRITERIA=DFMETHOD({method}) /PRINT=LMATRIX \
+                 /TEST({c:e})='slope' x {c:e}."
+            ));
+            assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+            let get = |column| nth(&t, "Contrast Estimates", 0, "L1", column);
+            assert_eq!(get("Test Value"), c);
+            assert_eq!(nth(&t, "Estimable Function for slope", 0, "x", "L1"), c);
+            assert!((get("Estimate") / c - 2.0).abs() < 1e-10);
+            assert!((get("Std. Error") / c.abs() - 1.0 / 6f64.sqrt()).abs() < 1e-10);
+            assert!((get("df") - 4.0).abs() < 1e-10);
+            assert!((get("t") - c.signum() * 6f64.sqrt()).abs() < 1e-10);
+            let f = |column| nth(&t, "Test Results", 0, "slope", column);
+            assert!((f("F") - 6.0).abs() < 1e-10);
+            assert!((f("Denominator df") - 4.0).abs() < 1e-10);
+            assert!((f("Sig.") - 0.07048399691022).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn the_joint_test_keeps_both_directions_in_different_units() {
+    for (method, c) in [
+        ("RESIDUAL", 100),
+        ("SATTERTHWAITE", 60),
+        ("SATTERTHWAITE", 100),
+        ("KENWARDROGER", 170),
+        ("SATTERTHWAITE", 170),
+    ] {
+        let (_, t) = run(&format!(
+            "{LINE}MIXED y WITH x /FIXED=x /CRITERIA=DFMETHOD({method}) /TEST='both' INTERCEPT 1E{c}; x 1E-{c}."
+        ));
+        let get = |column| nth(&t, "Test Results", 0, "both", column);
+        assert_eq!(get("Numerator df"), 2.0);
+        assert!((get("Denominator df") - 4.0).abs() < 1e-10);
+        assert!((get("F") - 39.0).abs() < 1e-10);
+    }
+    for c in ["1E90", "1E-90"] {
+        let (_, t) = run(&format!(
+            "{LINE}COMPUTE z=x*{c}.\nMIXED y WITH z /FIXED=z /TEST='slope' z {c}."
+        ));
+        assert!((nth(&t, "Test Results", 0, "slope", "F") - 24.0).abs() < 1e-10);
+        assert!((nth(&t, "Contrast Estimates", 0, "L1", "df") - 4.0).abs() < 1e-10);
+    }
+}
+
+#[test]
+fn only_the_unrepresentable_contrast_cells_are_blank() {
+    let (engine, t) = run(&format!(
+        "{LINE}MIXED y WITH x /FIXED=x /TEST='slope' x 1E308."
+    ));
+    let get = |column| cell(&t, "Contrast Estimates", "L1", column);
+    assert_eq!(get("Estimate"), None);
+    assert!((get("Std. Error").unwrap() / 1e308 - 1.0 / 6f64.sqrt()).abs() < 1e-10);
+    assert!((nth(&t, "Test Results", 0, "slope", "F") - 24.0).abs() < 1e-10);
+    assert!(
+        engine
+            .warnings()
+            .join(" ")
+            .contains("outside the numeric range")
+    );
+}
+
+#[test]
+fn a_small_coefficient_does_not_make_an_aliased_effect_estimable() {
+    let (engine, t) = run(&format!("{LINE}MIXED y BY x /FIXED=x /TEST=x 1E-170 0."));
+    assert!(engine.warnings().join(" ").contains("not estimable"));
+    assert!(
+        !t.iter()
+            .any(|table| matches!(table.title.as_str(), "Contrast Estimates" | "Test Results"))
+    );
+}
+
 /// EMMEANS, TEST, COVB and CORB of a random intercept model with an interaction. The expected
 /// values come from the separate R check: the same likelihood, maximized and differentiated
 /// numerically, the means built from the cell predictions averaged over the other factor, and
