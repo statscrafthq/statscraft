@@ -130,7 +130,21 @@ DESCRIPTIVES x /STATISTICS=MEAN SUM.
 #[test]
 fn weighted_sum_and_mean_round_independently() {
     let tiny = Cell::Number(f64::from_bits(1));
+    let large = "2.9961552247705263E307 1 ".repeat(6);
     for (rows, sum, mean) in [
+        (".1 3", Cell::Number(0.1 * 3.0), Cell::Number(0.1)),
+        ("1E16 1 3 1 -1E16 1", Cell::Number(3.0), Cell::Number(1.0)),
+        ("-1E16 1 3 1 1E16 1", Cell::Number(3.0), Cell::Number(1.0)),
+        (
+            ".1 1 .1 1 .1 1 -.1 1 -.1 1 -.1 1",
+            Cell::Number(0.0),
+            Cell::Number(0.0),
+        ),
+        (
+            large.as_str(),
+            Cell::Empty,
+            Cell::Number(2.9961552247705263e307),
+        ),
         ("1E150 1E180 3E150 1E180", Cell::Empty, Cell::Number(2e150)),
         (
             "1E-150 1E-180 3E-150 1E-180",

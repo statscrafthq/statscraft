@@ -128,22 +128,35 @@ pub(crate) fn sum_and_mean(cells: &[(f64, f64)]) -> (Option<f64>, Option<f64>) {
         return (None, None);
     }
     let (mut sum, mut total) = (-0.0, 0.0);
-    let (mut smallest, mut largest) = (f64::INFINITY, 0.0_f64);
+    let mut smallest_weight = f64::INFINITY;
+    let (mut smallest, mut magnitude) = (f64::INFINITY, 0.0_f64);
     for &(x, w) in cells {
         let product = x * w;
         sum += product;
         total += w;
+        if w > 0.0 {
+            smallest_weight = smallest_weight.min(w);
+        }
         if x != 0.0 && w != 0.0 {
             smallest = smallest.min(product.abs());
-            largest = largest.max(product.abs());
+            magnitude += product.abs();
         }
     }
-    let mean = (total > 0.0).then(|| sum / total);
+    let mean = (total > 0.0).then(|| {
+        if cells.len() == 1 {
+            cells[0].0
+        } else {
+            sum / total
+        }
+    });
     // A small term lost before larger terms cancel can be the whole result.
-    if !sum.is_finite()
+    if magnitude >= f64::MAX / 2.0
+        || !sum.is_finite()
         || !total.is_finite()
         || smallest < f64::MIN_POSITIVE
-        || smallest.min(sum.abs()) < largest * f64::EPSILON
+        || smallest_weight < total * f64::EPSILON
+        || smallest < magnitude * f64::EPSILON
+        || sum.abs() < magnitude * f64::EPSILON.sqrt()
         || mean.is_some_and(|v| !v.is_finite() || (sum != 0.0 && v.abs() < f64::MIN_POSITIVE))
     {
         return wide_sum_and_mean(cells);
