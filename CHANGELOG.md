@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.73.1 (2026-12-27)
+
+MIXED and GENLINMIXED fit some models with shared random effects faster. GENLINMIXED also skips unnecessary calculations when groups have separate covariance parameters.
+
 ## 0.73.0 (2026-12-26)
 
 MIXED and GENLINMIXED now accept several SPCOORDS variables for SP_EXPONENTIAL and SP_POWER when each subject with more than 2000 measurements lies exactly on a straight line. Subjects can follow different lines.
