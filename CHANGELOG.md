@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.75.0 (2026-12-28)
+
+MIXED and GENLINMIXED now fit SP_EXPONENTIAL and SP_POWER with up to four distinct positions off a straight line per subject, even with more than 2000 measurements. The fit uses the actual distances between positions and allows repeated measurements at the same position.
+
 ## 0.74.0 (2026-12-27)
 
 MIXED and GENLINMIXED now fit SP_EXPONENTIAL and SP_POWER when one measurement per subject falls off a straight line, even with more than 2000 measurements. Weighted sums, means and MIXED contrast tests also retain more accurate results across large differences in scale.
