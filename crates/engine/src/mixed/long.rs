@@ -17,7 +17,7 @@
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
 //!   of the normal equations. The determinant and traces remain in the original basis.
-//!   A point off the line uses its conditional distribution in border.rs.
+//!   Points off the line use their joint conditional distribution in border.rs.
 //! - UN_AR1 processes observed outcomes in wave order in un_ar1.rs.
 //! - UN_CS eliminates observed sets of first-factor levels in un_cs.rs.
 //!
@@ -36,7 +36,7 @@ mod border;
 mod range;
 mod sites;
 pub(super) use sites::{layout, nearest};
-pub(super) type Layout = (Vec<usize>, Option<usize>);
+pub(super) type Layout = (Vec<usize>, Vec<usize>);
 mod un_ar1;
 mod un_cs;
 
@@ -402,7 +402,7 @@ pub(super) struct Long {
     gaps: Vec<usize>,
     /// Successive spatial correlations and their first and second parameter derivatives.
     transitions: Vec<Option<Transition>>,
-    border: Option<Box<border::Border>>,
+    borders: Vec<border::Border>,
     kron: Option<Kronecker>,
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
@@ -420,7 +420,6 @@ impl Long {
         let (_, level) = model.repeated.as_ref()?;
         let th = th[block.start..block.start + block.count].to_vec();
         let mut kron = None;
-        let mut extra = None;
         let (order, gaps, transitions) = if block.covtype == CovType::UnCs {
             let (order, factor) = un_cs::Factor::new(block, &th, cases, level)?;
             kron = Some(Kronecker::Cs(factor));
@@ -431,7 +430,6 @@ impl Long {
             (order, Vec::new(), Vec::new())
         } else if block.covtype.is_spatial() {
             let (order, off) = model.spatial_lines.get(&cases[0])?;
-            extra = *off;
             let transitions = transitions(
                 block.covtype,
                 &th,
@@ -440,7 +438,7 @@ impl Long {
                 block.range_unit,
             );
             let mut order = order.clone();
-            order.extend(extra);
+            order.extend(off);
             (order, Vec::new(), transitions)
         } else {
             let mut order: Vec<usize> = (0..cases.len()).collect();
@@ -461,7 +459,7 @@ impl Long {
             root_g,
             gaps,
             transitions,
-            border: None,
+            borders: Vec::new(),
             kron,
             th,
             start: block.start,
@@ -470,13 +468,8 @@ impl Long {
             n_piv: Vec::new(),
             logdet: 0.0,
         };
-        if let Some(off) = extra {
-            long.border = Some(Box::new(border::Border::new(
-                &long,
-                off,
-                |i| &model.coords[cases[i]],
-                block.range_unit,
-            )?));
+        if long.spatial() && long.transitions.len() + 1 < cases.len() {
+            long.add_sites(|i| &model.coords[cases[i]], block.range_unit)?;
         }
         long.factor()
     }
@@ -488,7 +481,9 @@ impl Long {
             .iter()
             .enumerate()
             .filter(|(_, p)| p.is_none())
-            .map(|(i, _)| (self.order[i + 1], 1.0 / self.root_g[i + 1], self.th[0]))
+            .map(|(i, _)| i + 1)
+            .chain(self.borders.iter().flat_map(|b| b.ties.clone()))
+            .map(|i| (self.order[i], 1.0 / self.root_g[i], self.th[0]))
     }
 
     fn factor(mut self) -> Option<Long> {
@@ -659,10 +654,10 @@ impl Long {
                     ab: -m * v.a * v.b / v.v / v.v,
                 };
                 if self.spatial() {
-                    let scale = match &self.border {
-                        Some(b) => scale + b.logdet(th(1)),
-                        None => scale,
-                    };
+                    let scale = self
+                        .borders
+                        .iter()
+                        .fold(scale, |acc, b| acc + b.logdet(th(1)));
                     return self.transitions.iter().flatten().fold(scale, |acc, p| {
                         let slope = -2.0 * p.phi * p.first;
                         let curvature =
@@ -747,8 +742,14 @@ impl Long {
                 out[b] = diff;
             }
         }
-        if let Some(b) = &self.border {
+        for b in &self.borders {
             out[b.off] = b.innovation(self, v, shift, &out);
+            let ra = self.root_g[b.ties.start - 1];
+            for i in b.ties.clone() {
+                let j = self.order[i];
+                let rb = self.root_g[i];
+                out[j] = rb.mul_add(v[j] - v[b.off], (rb - ra) * (v[b.off] - shift));
+            }
         }
         out
     }
@@ -760,20 +761,23 @@ impl Long {
         }
         let mut out = vec![0.0; v.len()];
         let mut y = self.th[0] * v[self.order[0]];
-        let mut prior = y;
-        out[self.order[0]] = y / self.root_g[0];
+        out[self.order[0]] = y;
         for (i, step) in self.transitions.iter().enumerate() {
             let a = self.order[i + 1];
             if let Some(p) = step {
                 y = p.phi.mul_add(y, p.root * (self.th[0] * v[a]));
             }
-            if self.border.as_ref().is_some_and(|b| b.anchor == i + 1) {
-                prior = y;
-            }
-            out[a] = y / self.root_g[i + 1];
+            out[a] = y;
         }
-        if let Some(b) = &self.border {
-            out[b.off] = b.residual(self, v, prior);
+        for b in &self.borders {
+            let value = b.residual(self, v, out[self.order[b.anchor]]);
+            out[b.off] = value;
+            for i in b.ties.clone() {
+                out[self.order[i]] = value;
+            }
+        }
+        for (&j, &root) in self.order.iter().zip(&self.root_g) {
+            out[j] /= root;
         }
         out
     }
@@ -804,7 +808,7 @@ impl Long {
         };
         if self.spatial() {
             let mut out = self.spatial_times(v, s, t, seeded(&self.th, s, t)(0));
-            if let Some(b) = &self.border {
+            for b in &self.borders {
                 b.apply(self.th[0], s, t, v, &mut out);
             }
             return out;
@@ -945,7 +949,7 @@ impl Long {
             // S = variance times a correlation matrix independent of the variance.
             _ if s == 0 || t == 0 => self.trace(What::D1(self.start + s.max(t))) / self.th[0],
             CovType::SpExp | CovType::SpPow => {
-                self.border.as_ref().map_or(0.0, |b| b.second)
+                self.borders.iter().map(|b| b.second).sum::<f64>()
                     - 2.0
                         * self
                             .transitions
@@ -997,7 +1001,7 @@ mod tests {
             root_g: vec![1.0; m],
             gaps: vec![1; m - 1],
             transitions: vec![],
-            border: None,
+            borders: Vec::new(),
             kron: None,
             th,
             start: 0,
@@ -1472,9 +1476,7 @@ mod tests {
             coords.push(vec![0.0, 0.0, gap]);
             let mut b = unit_weight_block(CovType::SpExp, vec![1.0, 2.0], 7);
             b.transitions = transitions(b.covtype, &b.th, &b.order[..6], |i| &coords[i], 1.0);
-            b.border = Some(Box::new(
-                border::Border::new(&b, 6, |i| &coords[i], 1.0).unwrap(),
-            ));
+            b.add_sites(|i| &coords[i], 1.0).unwrap();
             let mut x = [0.0; 7];
             x[6] = gap.sqrt();
             if gap < f64::EPSILON {
@@ -1485,6 +1487,65 @@ mod tests {
             x[0] = 1e-200;
             x[6] = 0.0;
             relative(b.residual(&x)[6], (-gap / 2.0).exp() * 1e-100);
+        }
+    }
+
+    #[test]
+    fn almost_collinear_site_preserves_the_next_innovation() {
+        for gap in [1e-10_f64, 1e-75] {
+            let coords = [
+                vec![0.0, 0.0],
+                vec![2.0, 0.0],
+                vec![4.0, 0.0],
+                vec![1.0, gap],
+            ];
+            let mut b = unit_weight_block(CovType::SpExp, vec![1.0, 2.0], 4);
+            b.transitions = transitions(b.covtype, &b.th, &b.order[..3], |i| &coords[i], 1.0);
+            b.add_sites(|i| &coords[i], 1.0).unwrap();
+            // The difference in the two exponents is gap^2 / 6 to leading order.
+            let expected = (-1.5_f64).exp() / (6.0 * (1.0 - (-2.0_f64).exp()).sqrt());
+            relative(b.residual(&[0.0, 0.0, gap.powi(-2), 0.0])[3], expected);
+        }
+    }
+
+    #[test]
+    fn close_pairs_off_the_line_keep_their_conditional_variance() {
+        let mut coords: Vec<_> = (-3..=3).map(|i| vec![f64::from(i), 0.0, 0.0]).collect();
+        coords.extend([
+            vec![0.0, 0.75, 2_f64.powi(-80)],
+            vec![0.0, 0.75, 0.0],
+            vec![0.0, 2_f64.powi(-100), 0.0],
+            vec![0.0, 2_f64.powi(-100), 2_f64.powi(-120)],
+        ]);
+        // Dense elimination at 185 decimal digits and central differences of log |R|.
+        for (kind, rate, ld, first, second) in [
+            (
+                CovType::SpExp,
+                2.0,
+                -211.42588056473306,
+                -3.617717267345466,
+                1.2353779152983853,
+            ),
+            (
+                CovType::SpPow,
+                0.5,
+                -209.19257813886,
+                -18.51551237856203,
+                -38.86718079850778,
+            ),
+        ] {
+            for reverse in [false, true] {
+                let mut b = unit_weight_block(kind, vec![1.0, rate], coords.len());
+                if reverse {
+                    b.order[7..].reverse();
+                }
+                b.transitions = transitions(kind, &b.th, &b.order[..7], |i| &coords[i], 1.0);
+                b.add_sites(|i| &coords[i], 1.0).unwrap();
+                let log = b.log_s(&seeded(&b.th, Some(1), Some(1)));
+                relative(log.v, ld);
+                relative(log.a, first);
+                relative(log.ab, second);
+            }
         }
     }
 
@@ -1519,18 +1580,14 @@ mod tests {
         });
         coords[2][0] += offset * unit;
         let (order, extra) = layout(&coords, &[0, 1, 2, 3, 4, 5]).unwrap();
-        assert_eq!(extra, (offset != 0.0).then_some(2));
+        assert_eq!(extra, if offset != 0.0 { vec![2] } else { vec![] });
         let mut block = unit_weight_block(kind, vec![v, r], x.len());
         block.start = 2;
         block.transitions = transitions(kind, &block.th, &order, |i| &coords[i], unit);
         block.order = order;
-        block.order.extend(extra);
+        block.order.extend(&extra);
         block.root_g = block.order.iter().map(|&i| roots[i]).collect();
-        if let Some(i) = extra {
-            block.border = Some(Box::new(
-                border::Border::new(&block, i, |j| &coords[j], unit).unwrap(),
-            ));
-        }
+        block.add_sites(|j| &coords[j], unit).unwrap();
         let block = block.factor().unwrap();
         // Differentiate each pair's covariance directly in the original order.
         let dense = |what| -> Vec<Vec<f64>> {
@@ -1567,7 +1624,7 @@ mod tests {
         let mut w = vec![vec![0.0; x.len()]; x.len()];
         w[4][4] = roots[4];
         let mut line = vec![4, 1, 2, 5, 0, 3];
-        if let Some(i) = extra {
+        for i in extra {
             line.retain(|&j| j != i);
             // W' W = v B^-1 and only row i of W touches column i.
             let scale = (v / inv[i][i]).sqrt();

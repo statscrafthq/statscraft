@@ -507,7 +507,7 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most one measurement per subject to lie exactly on a straight line in SPCOORDS"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"),
         "{error}"
     );
 }
@@ -523,6 +523,16 @@ fn long_spatial_lines_match_distance_along_each_subject() {
         data.push_str(&format!("2 {i} {} 9 2 {} {}\n", 5 * t, 5 * t, y + 0.1));
     }
     data.push_str("END DATA.\nCOMPUTE one=1.\nCOMPUTE z=MOD(wave+id,7)-3.\nCOMPUTE y=y+0.4*z.\nCOMPUTE w=1+MOD(wave,5)/8.\n");
+    let mut bent = data.clone();
+    for wave in [1500, 1503, 1506, 1509, 1512] {
+        let u = f64::from(12 * wave);
+        let shifted = if wave % 2 == 0 {
+            u.next_up()
+        } else {
+            u.next_down()
+        };
+        bent.push_str(&format!("IF id=1 AND wave={wave} u={shifted}.\n"));
+    }
     for shape in ["SP_EXPONENTIAL", "SP_POWER"] {
         for fit in [
             format!(
@@ -538,13 +548,8 @@ fn long_spatial_lines_match_distance_along_each_subject() {
             ),
         ] {
             let line = fit.replace("pos", "origin u v");
-            let bent = format!(
-                "{data}IF id=1 AND wave=1500 u={}.\nIF id=1 AND wave=1503 u={}.\n",
-                18000_f64.next_up(),
-                18036_f64.next_down()
-            );
             assert!(crate::common::fails_on(&bent, &line).contains(
-                "Both spatial types require all but at most one measurement per subject to lie exactly on a straight line in SPCOORDS"
+                "Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"
             ));
             for order in ["", "COMPUTE k=MOD(31*wave,2001).\nSORT CASES BY k (D).\n"] {
                 let results = |cmd: &str| {
@@ -572,26 +577,103 @@ fn long_spatial_lines_match_distance_along_each_subject() {
     }
 }
 
+// A dense Cholesky fit used all pairwise distances and profiled the fixed
+// effects and variance out of the restricted likelihood.
 #[test]
 fn long_spatial_single_extra_site() {
-    // The survey line has spacing 5. The extra station is 2.5 from station 1000,
-    // perpendicular to the line. A dense Cholesky fit used all pairwise distances
-    // and profiled the fixed effects and variance out of the restricted likelihood.
-    let mut data = String::from(
-        "DATA LIST FREE /id wave u v x y w.\nBEGIN DATA.\n1 0 3002 -3998.5 -5 3.5 1\n",
+    check_extra_sites(
+        &extra_site_data(&[(3002.0, -3998.5)]),
+        5575.4317573538,
+        (1.25497357268, 0.04255257),
+        [
+            (2.00088451624, 0.02923144074),
+            (0.29925457563, 0.00760332682),
+        ],
+        [
+            ("SP_EXPONENTIAL", 3.73621455098, 0.23002473, 7.20987026931),
+            ("SP_POWER", 0.76517510016, 0.01260874, 0.87049022342),
+        ],
     );
-    for i in 1..=2000 {
+}
+
+#[test]
+fn long_spatial_four_extra_sites() {
+    // All four stations are near station 1000 and some are closer to one another.
+    let data = extra_site_data(&[
+        (3002.0, -3998.5),
+        (3004.0, -3997.0),
+        (3001.0, -3997.0),
+        (2999.0, -4001.0),
+    ]);
+    let deviance = 5583.86419078311;
+    check_extra_sites(
+        &data,
+        deviance,
+        (1.25626125617, 0.04246099),
+        [
+            (2.00008312859, 0.02904831121),
+            (0.29878324604, 0.00759861668),
+        ],
+        [
+            ("SP_EXPONENTIAL", 3.66299895488, 0.22752134, 7.20125958183),
+            ("SP_POWER", 0.76109252057, 0.01290583, 0.87034586910),
+        ],
+    );
+
+    // A repeat at the first station adds one independent random contrast of 2.
+    let paired = data.replace("END DATA.", "1 2001 3002 -3998.5 -5 5.5 1\nEND DATA.");
+    for order in ["", "SORT CASES BY wave (D).\n"] {
+        let (engine, tables) = run_engine(&format!(
+            "{paired}{order}COMPUTE z = wave = 2001.
+             MIXED y BY wave WITH x z /REGWGT=w /FIXED=x /RANDOM=z | SUBJECT(id)
+             /REPEATED=wave | SUBJECT(id) COVTYPE(SP_EXPONENTIAL) SPCOORDS(u v)
+             /CRITERIA PCONVERGE(1E-8,RELATIVE) /SAVE=PRED(pred)."
+        ));
+        assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+        close_to(
+            nth(&tables, "Information Criteria", 0, "Value"),
+            deviance + (8.0 * std::f64::consts::PI).ln() + 1.0,
+            1e-10,
+            "repeated station",
+        );
+        let i = if order.is_empty() { 2001 } else { 0 };
+        close(
+            saved(&engine, "pred", i),
+            2.50616689837,
+            "repeat prediction",
+        );
+    }
+}
+
+fn extra_site_data(sites: &[(f64, f64)]) -> String {
+    let mut data = String::from("DATA LIST FREE /id wave u v x y w.\nBEGIN DATA.\n");
+    for i in 0..=2000 {
         let t = f64::from(i);
+        let (u, v) = match sites.get(i as usize) {
+            Some(&site) => site,
+            None => (3.0 * t, -4.0 * t),
+        };
         let x = i % 11 - 5;
-        let y = 2.0 + 0.3 * f64::from(x) + (t / 3.0).sin() + (2.0 * t).cos();
+        let y = if i == 0 {
+            3.5
+        } else {
+            2.0 + 0.3 * f64::from(x) + (t / 3.0).sin() + (2.0 * t).cos()
+        };
         let w = 1.0 + f64::from(i % 5) / 8.0;
-        data.push_str(&format!("1 {i} {} {} {x} {y} {w}\n", 3 * i, -4 * i));
+        data.push_str(&format!("1 {i} {u} {v} {x} {y} {w}\n"));
     }
     data.push_str("END DATA.\n");
-    for (shape, rate, se, start) in [
-        ("SP_EXPONENTIAL", 3.73621455098, 0.23002473, 7.20987026931),
-        ("SP_POWER", 0.76517510016, 0.01260874, 0.87049022342),
-    ] {
+    data
+}
+
+fn check_extra_sites(
+    data: &str,
+    deviance: f64,
+    (variance, variance_se): (f64, f64),
+    fixed: [(f64, f64); 2],
+    kernels: [(&str, f64, f64, f64); 2],
+) {
+    for (shape, rate, se, start) in kernels {
         for fit in [
             format!(
                 "MIXED y BY wave WITH x /REGWGT=w /FIXED=x
@@ -613,19 +695,19 @@ fn long_spatial_single_extra_site() {
                 }
                 close_to(
                     nth(&tables, "Information Criteria", 0, "Value"),
-                    5575.4317573538,
+                    deviance,
                     1e-10,
                     &fit,
                 );
                 let cov = "Estimates of Covariance Parameters";
-                close(nth(&tables, cov, 0, "Estimate"), 1.25497357268, &fit);
-                close(nth(&tables, cov, 0, "Std. Error"), 0.04255257, &fit);
+                close(nth(&tables, cov, 0, "Estimate"), variance, &fit);
+                close(nth(&tables, cov, 0, "Std. Error"), variance_se, &fit);
                 close(nth(&tables, cov, 1, "Estimate"), rate, &fit);
                 close(nth(&tables, cov, 1, "Std. Error"), se, &fit);
-                let (intercept, slope) = (2.00088451624, 0.29925457563);
+                let [(intercept, intercept_se), (slope, slope_se)] = fixed;
                 estimates(
                     &tables,
-                    &[("Intercept", intercept, 0.02923144074), ("x", slope, 0.00760332682)],
+                    &[("Intercept", intercept, intercept_se), ("x", slope, slope_se)],
                 );
                 for i in 0..=2000 {
                     let wave = if order.is_empty() { i } else { 2000 - i };
