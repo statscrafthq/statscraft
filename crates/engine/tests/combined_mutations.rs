@@ -7,7 +7,7 @@
 //! cell or a message (the checks of the degenerate-data test).
 //!
 //! The default test takes every sixth command with one mutant on two changes each, in about a
-//! minute. COMBINED_ALL=1 runs every command with COMBINED_VARIANTS mutants (default 2) on
+//! minute. The ignored test runs every command with COMBINED_VARIANTS mutants (default 2) on
 //! COMBINED_CHANGES changes (default 3) each, chosen by the generator, and takes a quarter of
 //! an hour: `cargo test -p statscraft-engine --test engine -- --ignored --nocapture combined`.
 
@@ -93,13 +93,8 @@ fn mutated_commands_meet_changed_data() {
 #[test]
 #[ignore = "a quarter of an hour; run by hand"]
 fn every_mutated_command_meets_changed_data() {
-    let every = if std::env::var("COMBINED_ALL").is_ok() {
-        1
-    } else {
-        6
-    };
     go(
-        every,
+        1,
         number("COMBINED_VARIANTS", 2),
         number("COMBINED_CHANGES", 3),
     );

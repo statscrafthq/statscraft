@@ -14,8 +14,8 @@
 //! tolerance also checks the formats, and the format decides the tolerance anyway: a cell
 //! shown as 45.2% matches any value that rounds to it. Where PSPP repeats nothing, in spanned
 //! headers and in row labels of the same group, the grid shows a blank, so ours blanks a
-//! label that repeats the one before it under the same parents. PSPP shows a statistic it
-//! cannot compute as "."; that matches our empty cell.
+//! label that repeats the one before it under the same parents. A period marks a statistic
+//! that cannot be computed and must stay distinct from a blank.
 
 use statscraft_engine::{Cell, Engine, Table, format_value};
 use statscraft_syntax::parse;
@@ -81,15 +81,7 @@ fn pspp_grids(csv: &str) -> Vec<Grid> {
         } else if single && open && record[0].starts_with("Caption: ") {
             grids.last_mut().unwrap().caption = Some(record[0][9..].to_string());
         } else if open {
-            let cells = record.iter().map(|cell| {
-                let cell = cell.trim();
-                // a statistic that cannot be computed: "." aligned like the format's decimals
-                if cell == "." {
-                    String::new()
-                } else {
-                    cell.to_string()
-                }
-            });
+            let cells = record.iter().map(|cell| cell.trim().to_string());
             grids.last_mut().unwrap().rows.push(cells.collect());
         }
     }

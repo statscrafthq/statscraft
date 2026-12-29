@@ -546,22 +546,16 @@ const SEEDS: &[&str] = &[
     "RATIO STATISTICS x WITH z /PRINT=MEAN MEDIAN COD PRD.",
     "UNIANOVA y BY g h WITH x /EMMEANS=TABLES(g) COMPARE ADJ(SIDAK) /PRINT=DESCRIPTIVE HOMOGENEITY PARAMETER ETASQ OPOWER.",
 ];
-/// STATS_SYNTAX_SCAN=1 times every seed alone and prints those that take over 3 seconds.
+/// Time every seed alone and print those that take over 3 seconds.
 #[test]
-#[ignore = "manual tool: set STATS_SYNTAX_SCAN=1 and run with --ignored to time every seed"]
+#[ignore = "run with --ignored --nocapture to time every seed"]
 fn scan_for_slow_seeds() {
-    if std::env::var("STATS_SYNTAX_SCAN").is_err() {
-        return;
-    }
     for seed in seeds_to_mutate() {
         let started = std::time::Instant::now();
-        let ended = run_on_base(seed.to_string(), Duration::from_secs(20));
+        let found = troubles(vec![("seed".into(), seed.into())], Duration::from_secs(20));
+        assert!(found.is_empty(), "{}", found.join("\n"));
         if started.elapsed() > Duration::from_secs(3) {
             eprintln!("SLOW {:?}: {}", started.elapsed(), shown(seed));
-        }
-        if matches!(ended, Ended::Hang) {
-            // the thread still holds the run lock, so every later seed would wait for it
-            break;
         }
     }
 }
