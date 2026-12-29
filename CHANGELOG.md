@@ -4,9 +4,9 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
-## Unreleased
+## 0.76.4 (2026-12-29)
 
-MIXED and GENLINMIXED fit ARMA11 models faster when one subject has more than 2000 measurements and others have shorter series.
+MIXED and GENLINMIXED fit ARMA11 models faster when one subject has more than 2000 measurements and other series have 33 to 2000 measurements. One-sample t tests also run faster when several variables give the same test statistic and sample size.
 
 ## 0.76.3 (2026-12-29)
 
