@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.1 (2026-12-29)
+
+GLM, UNIANOVA, MIXED and GENLINMIXED now keep the correct predictors when very large or small weights distort intermediate products. Mixed models also avoid false fit failures and incorrect Pearson residuals, standard errors and correlations between coefficients at these scales.
+
 ## 0.76.0 (2026-12-29)
 
 MIXED and GENLINMIXED now allow up to 32 distinct positions off a straight line in subjects with more than 2000 measurements for SP_EXPONENTIAL and SP_POWER. Predictions also retain small contributions from points very close to the line.
