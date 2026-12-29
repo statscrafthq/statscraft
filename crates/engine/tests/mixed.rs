@@ -4123,11 +4123,20 @@ COMPUTE x = MOD(#t * 37 + #s * 11, 101) / 10.
 COMPUTE y = 5 + 0.4 * x + 0.8 * COS(2.3 * wd) + 0.7 * COS(1.7 * #s) + #e.
 END CASE.
 END IF.
-END LOOP.
-END LOOP.
+END LOOP IF #t >= 2400.
+END LOOP IF #s >= 6.
 END FILE.
 END INPUT PROGRAM.
 ";
+
+#[test]
+fn long_series_stops_at_its_dimensions_when_loop_bounds_are_mutated() {
+    let source = LONG_SERIES
+        .replacen("2385", "123456789", 1)
+        .replacen("TO 6.", "TO 123456789.", 1);
+    let (engine, _) = run(&source);
+    assert_eq!(engine.dataset().unwrap().case_count(), 2057 + 5 * 15);
+}
 
 /// A REPEATED subject of 2057 cases with AR1, ARMA11, CS and CSR: the residual block of the subject
 /// is taken from its structure, never formed. The numbers are the restricted likelihood written
