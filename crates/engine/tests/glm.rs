@@ -1685,6 +1685,42 @@ END DATA.\n";
 }
 
 #[test]
+fn robust_residuals_and_contrasts_keep_the_unrounded_intercept() {
+    // At either x the response averages 2/3 above the null. The residual
+    // sum of squares is 4/3, giving a variance of 1/18 or 1/27 with HC0.
+    for (predictor, contrast) in [("x", "INTERCEPT 1"), ("z", "INTERCEPT 1 z 2")] {
+        let tables = crate::common::run_on(
+            "DATA LIST FREE /x e.\nBEGIN DATA.\n-1 0\n-1 1\n-1 1\n1 0\n1 1\n1 1\nEND DATA.\n",
+            &format!(
+                "COMPUTE y=4503599627370496+e.\nCOMPUTE z=x+2.\n\
+                 UNIANOVA y WITH {predictor} /ROBUST=HC0 /LMATRIX={contrast}
+                 /KMATRIX=4503599627370496 /DESIGN={predictor}."
+            ),
+        );
+        assert!(close(
+            robust_se(&tables, predictor),
+            (1.0_f64 / 27.0).sqrt()
+        ));
+        for (title, f) in [("Test Results", 8.0), ("Robust Test Results", 12.0)] {
+            assert!(close(named_cell(&tables, title, "Contrast", "F"), f));
+        }
+    }
+}
+
+#[test]
+fn robust_residuals_keep_small_responses_far_from_the_mean() {
+    let tables = crate::common::run_on(
+        "DATA LIST FREE /x y.\nBEGIN DATA.\n-1 -1\n-1 1\n1 36028797018963968\n1 36028797018963968\nEND DATA.\n",
+        "UNIANOVA y WITH x /ROBUST=HC0 /LMATRIX=INTERCEPT 1 x -1 /KMATRIX=1 /DESIGN=x.",
+    );
+    assert!(close(robust_se(&tables, "x"), 0.125_f64.sqrt()));
+    assert!(close(
+        named_cell(&tables, "Robust Test Results", "Contrast", "F"),
+        2.0
+    ));
+}
+
+#[test]
 fn robust_covariance_keeps_small_case_contributions() {
     // Four influences of magnitude a/4 together give the smallest positive variance.
     let a = 2.0_f64.powi(-536);

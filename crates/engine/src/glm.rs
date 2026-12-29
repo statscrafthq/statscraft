@@ -334,6 +334,8 @@ pub(crate) struct Fit {
     raw_y: Vec<f64>,
     /// What was taken from each dependent before the cross-products (0 for `new`).
     shift: Vec<f64>,
+    /// With raw predictors, restoring the response origin can round away the fitted intercept.
+    shifted_intercept: Option<Vec<f64>>,
     /// `h()`, worked out the first time it is asked for: a fit is not changed after it is made,
     /// and the product behind it costs seconds when the design has thousands of columns.
     h_kept: std::sync::OnceLock<Matrix>,
@@ -496,7 +498,11 @@ impl Fit {
             }
             _ => (g, b_c, None),
         };
+        let mut shifted_intercept = None;
         if has_intercept && swept.first().copied().unwrap_or(false) {
+            if centred.is_none() && shift.iter().any(|&s| s != 0.0) {
+                shifted_intercept = Some(b[0].clone());
+            }
             for (j, s) in shift.iter().enumerate() {
                 b[0][j] += s;
             }
@@ -516,6 +522,7 @@ impl Fit {
             centred,
             raw_y,
             shift: shift.to_vec(),
+            shifted_intercept,
             h_kept: std::sync::OnceLock::new(),
         })
     }
@@ -751,10 +758,20 @@ impl Fit {
     }
 
     /// Keep coefficients and covariance in the same basis for a test.
-    fn working_model(&self) -> (&Matrix, &Matrix) {
-        self.centred
+    fn working_model(&self) -> (impl Iterator<Item = &[f64]> + Clone, &Matrix) {
+        let (b, g) = self
+            .centred
             .as_ref()
-            .map_or((&self.b, &self.ginv), |c| (&c.b, &c.ginv))
+            .map_or((&self.b, &self.ginv), |c| (&c.b, &c.ginv));
+        let coefficients = b.iter().enumerate().map(|(j, row)| {
+            if j == 0
+                && let Some(intercept) = &self.shifted_intercept
+            {
+                return intercept.as_slice();
+            }
+            row.as_slice()
+        });
+        (coefficients, g)
     }
 
     /// The contrast is specified and checked for estimability in raw units.
@@ -782,9 +799,8 @@ impl Fit {
         (mapped, lost)
     }
 
-    /// Only the centred coefficients still need the response shift.
     fn working_origin(&self, j: usize) -> f64 {
-        if self.centred.is_some() && !self.redundant[0] {
+        if self.shifted_intercept.is_some() || self.centred.is_some() && !self.redundant[0] {
             self.shift[j]
         } else {
             0.0
@@ -3856,33 +3872,32 @@ fn robust_effects_table(
             if l.is_empty() {
                 return None;
             }
-            let (l, value) = l
-                .iter()
-                .map(|row| {
-                    let (mapped, mut lost) = fit.working_contrast(row);
-                    let shift = contrast_product(origin, Product::new(row[0]), &mut lost);
-                    let fitted =
-                        mapped
-                            .iter()
-                            .zip(b)
-                            .fold(Product::default(), |sum, (&a, coef)| {
-                                sum.plus(contrast_product(a, Product::new(coef[0]), &mut lost))
-                            });
-                    let mut estimate = fitted.plus(shift).0;
-                    if lost || !estimate.is_finite() {
-                        let raw = row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
+            let (l, value) =
+                l.iter()
+                    .map(|row| {
+                        let (mapped, mut lost) = fit.working_contrast(row);
+                        let shift = contrast_product(origin, Product::new(row[0]), &mut lost);
+                        let fitted = mapped.iter().zip(b.clone()).fold(
                             Product::default(),
                             |sum, (&a, coef)| {
-                                sum.plus(Product::new(a).times(Product::new(coef[0])))
+                                sum.plus(contrast_product(a, Product::new(coef[0]), &mut lost))
                             },
                         );
-                        if raw.0.is_finite() {
-                            estimate = raw.0;
+                        let mut estimate = fitted.plus(shift).0;
+                        if lost || !estimate.is_finite() {
+                            let raw = row.iter().zip(&fit.b).filter(|(a, _)| **a != 0.0).fold(
+                                Product::default(),
+                                |sum, (&a, coef)| {
+                                    sum.plus(Product::new(a).times(Product::new(coef[0])))
+                                },
+                            );
+                            if raw.0.is_finite() {
+                                estimate = raw.0;
+                            }
                         }
-                    }
-                    (mapped.iter().map(|a| a.0).collect(), estimate)
-                })
-                .unzip();
+                        (mapped.iter().map(|a| a.0).collect(), estimate)
+                    })
+                    .unzip();
             Some((fit.effects[e].label.clone(), l, value))
         })
         .collect();
@@ -5634,8 +5649,11 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
                 }
             }
         }
-        let fitted: f64 = (0..p).map(|j| x[j] * b[j][0]).sum();
-        let e = (d.y[i][0] - origin) - fitted;
+        let fitted: f64 = x.iter().zip(b.clone()).map(|(x, row)| x * row[0]).sum();
+        let e = Product::new(d.y[i][0])
+            .minus(Product::new(origin))
+            .minus(Product::new(fitted))
+            .0;
         // Put half of the weight exponent on each copy of x in the
         // leverage. A large weight can otherwise erase G x before it cancels.
         let ew = exponent(d.g[i]);
@@ -5814,7 +5832,7 @@ fn wide_column(m: &Matrix, c: usize) -> Option<Vec<BigInt>> {
 fn wide_estimate(fit: &Fit, l: &[f64], m: &Matrix, c: usize) -> Option<BigInt> {
     let column = wide_column(m, c)?;
     let mut estimate = BigInt::ZERO;
-    for (j, row) in fit.working_model().0.iter().enumerate() {
+    for (j, row) in fit.working_model().0.enumerate() {
         let a = if let Some(centered) = &fit.centred {
             let mut mapped = BigInt::ZERO;
             for &(i, a) in &centered.t[j] {
@@ -5981,7 +5999,7 @@ fn custom_tests(
     };
     let transform =
         |values: &[f64]| -> Vec<_> { (0..names.len()).map(|c| component(values, c)).collect() };
-    let bm: Vec<_> = b.iter().map(|row| transform(row)).collect();
+    let bm: Vec<_> = b.map(transform).collect();
     let origin = transform(
         &(0..fit.r)
             .map(|j| fit.working_origin(j))

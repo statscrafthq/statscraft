@@ -6,7 +6,7 @@ no test or verification notes, no comparisons with other software, no internal h
 
 ## 0.76.2 (2026-12-29)
 
-GLM and UNIANOVA now keep robust standard errors, Wald tests and saved coefficient correlations accurate when regression weights are very large or very small.
+GLM and UNIANOVA now keep robust standard errors, Wald tests and saved coefficient correlations accurate when regression weights are very large or very small. Tests against a large reference value also retain small differences that can disappear when the intercept is rounded.
 
 ## 0.76.1 (2026-12-29)
 
