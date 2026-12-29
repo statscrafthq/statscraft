@@ -5,14 +5,11 @@
 //!
 //! - CS and CSR: S = c I + d J (J all ones). Its eigenvalues are c (m - 1 times) and c + m d,
 //!   so log |S|, S^-1 v and the traces have closed forms.
-//! - AR1 and ARMA11: with A the AR(1) correlations rho^|l_i - l_j| and phi_k = rho^g_k for the
-//!   gap g_k = l_(k+1) - l_k, A^-1 = T is tridiagonal: 1 plus phi^2 / (1 - phi^2) for each gap
-//!   next to a place on the diagonal, -phi_k / (1 - phi_k^2) beside it. ARMA11 has sigma^2 on
-//!   the diagonal and sigma^2 gamma rho^(d - 1) off it, so S = sigma^2 (I + gamma (A - I) / rho)
-//!   = sigma^2 N A with N = T + gamma (I - T) / rho. Its entries use rho^(g - 1), never
-//!   1 / rho. AR1 is gamma = rho, where N = I. Factoring at unit variance keeps the scale
-//!   out of pivot products. S^-1 = T N^-1 / sigma^2 and log |S| = m log(sigma^2) + log |N|
-//!   - log |T|, each by tridiagonal elimination in O(m).
+//! - AR1 and ARMA11: across a gap g, the correlation is gamma rho^(g-1), with gamma = rho
+//!   for AR1. Each earlier column continues across the same gap by a factor rho^g. This
+//!   gives two scans for a product and a scalar predictor for the next observation.
+//!   The prediction errors are uncorrelated. Their variances give the determinant, and
+//!   running the predictor and its transpose with inverse variances between gives the solve.
 //! - SP_EXPONENTIAL and SP_POWER on a line use the AR1 recurrence with exp(-gap / range) or rho^gap.
 //!   W subtracts the prediction from the previous distinct position and divides by the
 //!   innovation standard deviation. Using W on X, y and Z keeps opposite large terms out
@@ -24,12 +21,13 @@
 //! The derivatives come from the same formulas evaluated in `Dual` numbers: tr(S^-1 S_s) is the
 //! derivative of log |S|, S_s v and S_st v are the derivative parts of S v, and
 //! tr(S^-1 S_s S^-1 S_t) = tr(S^-1 S_st) - d2 log |S| / ds dt. tr(S^-1 S_st) runs over the
-//! nonzero entries of S^-1: closed form for CS and CSR, the band for AR1 and spatial fits, and
-//! the upper triangle of T N^-1 for ARMA11 by a backward recurrence.
+//! nonzero entries of S^-1: closed form for CS and CSR, the band for spatial fits, and
+//! the upper triangle for AR1 and ARMA11 by a backward recurrence.
 
 use super::{Dual, Model, Num, What, distance, seeded};
 use crate::correlations::exponent;
 use crate::expr::scaled_sum;
+use crate::matrix::Product;
 use statscraft_syntax::CovType;
 
 mod border;
@@ -278,90 +276,12 @@ impl Scaled {
     }
 }
 
-/// T and N of AR1 (`arma` false) or ARMA11 over places with these gaps: the diagonal and the
-/// off-diagonal of each.
-fn tridiagonals<T: Num>(arma: bool, th: &impl Fn(usize) -> T, gaps: &[usize]) -> [Vec<T>; 4] {
-    let m = gaps.len() + 1;
-    let one = T::of(1.0);
-    let zero = T::of(0.0);
-    let rho = th(1);
-    let mut td = vec![one; m];
-    let mut to = Vec::with_capacity(m - 1);
-    let mut nd = vec![one; m];
-    let mut no = Vec::with_capacity(m - 1);
-    for (k, &g) in gaps.iter().enumerate() {
-        // rho^(g - 1) and phi = rho^g; levels differ, so g >= 1
-        let below = rho.pow(g - 1);
-        let phi = below.mul(rho);
-        let u = (one - phi.mul(phi)).recip();
-        let edge = phi.mul(phi).mul(u);
-        td[k] = td[k] + edge;
-        td[k + 1] = td[k + 1] + edge;
-        to.push(zero - phi.mul(u));
-        if arma {
-            let gb = th(2).mul(below);
-            let side = (phi.mul(phi) - gb.mul(phi)).mul(u);
-            nd[k] = nd[k] + side;
-            nd[k + 1] = nd[k + 1] + side;
-            no.push((gb - phi).mul(u));
-        } else {
-            no.push(zero);
-        }
-    }
-    [td, to, nd, no]
-}
-
-/// The pivots of the elimination of a symmetric tridiagonal matrix (the D of L D L').
-fn pivots<T: Num>(diag: &[T], off: &[T]) -> Vec<T> {
-    let mut out: Vec<T> = Vec::with_capacity(diag.len());
-    for (k, &d) in diag.iter().enumerate() {
-        let p = match k {
-            0 => d,
-            _ => d - off[k - 1].mul(off[k - 1]).mul(out[k - 1].recip()),
-        };
-        out.push(p);
-    }
-    out
-}
-
-/// x with M x = v for the symmetric tridiagonal M with this off-diagonal and these pivots.
-fn tri_solve<T: Num>(off: &[T], piv: &[T], v: &[T]) -> Vec<T> {
-    let m = v.len();
-    // M = L D L', L unit lower bidiagonal with off[k - 1] / piv[k - 1] below the diagonal
-    let mut y: Vec<T> = Vec::with_capacity(m);
-    for k in 0..m {
-        let next = match k {
-            0 => v[0],
-            _ => v[k] - off[k - 1].mul(piv[k - 1].recip()).mul(y[k - 1]),
-        };
-        y.push(next);
-    }
-    let mut x = vec![T::of(0.0); m];
-    for k in (0..m).rev() {
-        let z = y[k].mul(piv[k].recip());
-        x[k] = match k + 1 == m {
-            true => z,
-            false => z - off[k].mul(piv[k].recip()).mul(x[k + 1]),
-        };
-    }
-    x
-}
-
-/// M v for the symmetric tridiagonal M.
-fn tri_times<T: Num>(diag: &[T], off: &[T], v: &[T]) -> Vec<T> {
-    let m = v.len();
-    (0..m)
-        .map(|k| {
-            let mut s = diag[k].mul(v[k]);
-            if k > 0 {
-                s = s + off[k - 1].mul(v[k - 1]);
-            }
-            if k + 1 < m {
-                s = s + off[k].mul(v[k + 1]);
-            }
-            s
-        })
-        .collect()
+/// At unit variance, the next prediction is gain times this observation
+/// plus carry times its prediction. The last row has no successor.
+struct Innovation {
+    variance: f64,
+    gain: Product,
+    carry: Product,
 }
 
 enum Kronecker {
@@ -407,10 +327,7 @@ pub(super) struct Long {
     /// The residual block's own parameters, and where they start in θ.
     th: Vec<f64>,
     start: usize,
-    /// AR1 and ARMA11 at θ: T and N (diagonal, off-diagonal) with the pivots of N.
-    t: [Vec<f64>; 2],
-    n: [Vec<f64>; 2],
-    n_piv: Vec<f64>,
+    ar: Vec<Innovation>,
     pub(super) logdet: f64,
 }
 
@@ -463,9 +380,7 @@ impl Long {
             kron,
             th,
             start: block.start,
-            t: [Vec::new(), Vec::new()],
-            n: [Vec::new(), Vec::new()],
-            n_piv: Vec::new(),
+            ar: Vec::new(),
             logdet: 0.0,
         };
         if long.spatial() && long.transitions.len() + 1 < cases.len() {
@@ -487,7 +402,6 @@ impl Long {
     }
 
     fn factor(mut self) -> Option<Long> {
-        let at = |k: usize| self.th[k];
         let m = self.order.len() as f64;
         let mut logdet = match self.covtype {
             CovType::UnAr1 | CovType::UnCs => match self.kron.as_ref()? {
@@ -506,24 +420,7 @@ impl Long {
                 }
                 self.compound_log(&seeded(&self.th, None, None)).v
             }
-            _ => {
-                let [td, to, nd, no] = tridiagonals(self.arma(), &at, &self.gaps);
-                let t_piv = pivots(&td, &to);
-                let n_piv = pivots(&nd, &no);
-                if !t_piv
-                    .iter()
-                    .chain(&n_piv)
-                    .all(|p| *p > 0.0 && p.is_finite())
-                {
-                    return None;
-                }
-                let ld = m * self.th[0].ln() + n_piv.iter().map(|p| p.ln()).sum::<f64>()
-                    - t_piv.iter().map(|p| p.ln()).sum::<f64>();
-                self.t = [td, to];
-                self.n = [nd, no];
-                self.n_piv = n_piv;
-                ld
-            }
+            _ => m * self.th[0].ln() + self.factor_ar()?,
         };
         // B = D S D: log |B| = log |S| + 2 log |D|, D = 1 / root of the weight
         logdet -= 2.0 * self.root_g.iter().map(|r| r.ln()).sum::<f64>();
@@ -534,8 +431,54 @@ impl Long {
         Some(self)
     }
 
-    fn arma(&self) -> bool {
-        self.covtype == CovType::Arma11
+    fn ar_parameters<T: Num>(&self, th: &impl Fn(usize) -> T) -> (T, T) {
+        let rho = th(1);
+        let gamma = if self.covtype == CovType::Arma11 {
+            th(2)
+        } else {
+            rho
+        };
+        (rho, gamma)
+    }
+
+    fn factor_ar(&mut self) -> Option<f64> {
+        let (rho, gamma) = self.ar_parameters(&|i| self.th[i]);
+        let (rho, gamma) = (Product::new(rho), Product::new(gamma));
+        let one = Product::new(1.0);
+        let mut explained = Product::default();
+        let mut variance = one;
+        let mut logdet = 0.0;
+        self.ar.reserve(self.order.len());
+        for &gap in &self.gaps {
+            let below = (1..gap).fold(one, |x, _| x.times(rho));
+            let b = gamma.times(below);
+            // Keeping the low parts through the next pivot matters even
+            // for three observations close to the positive definite boundary.
+            let delta = rho.minus(gamma).times(below);
+            let carry = delta.quotient(variance);
+            let gain = b.minus(carry.times(explained));
+            self.ar.push(Innovation {
+                variance: variance.0,
+                gain,
+                carry,
+            });
+            explained = b.times(b).plus(delta.times(carry).times(explained));
+            variance = one.minus(explained);
+            if !(variance.0 > 0.0 && variance.0.is_finite()) {
+                return None;
+            }
+            logdet += if explained.0 < 0.5 {
+                (-explained.0).ln_1p()
+            } else {
+                variance.0.ln()
+            };
+        }
+        self.ar.push(Innovation {
+            variance: variance.0,
+            gain: Product::default(),
+            carry: Product::default(),
+        });
+        Some(logdet)
     }
 
     /// The local indices of a derivative; None when it is not of this block's parameters.
@@ -630,9 +573,22 @@ impl Long {
     }
 
     fn ar_times<T: Num>(&self, th: &impl Fn(usize) -> T, v: &[T]) -> Vec<T> {
-        let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
-        let av = tri_solve(&to, &pivots(&td, &to), v);
-        tri_times(&nd, &no, &av)
+        let (rho, gamma) = self.ar_parameters(th);
+        let mut out = v.to_vec();
+        let mut left = T::of(0.0);
+        let mut right = T::of(0.0);
+        for i in 0..self.gaps.len() {
+            let j = self.gaps.len() - 1 - i;
+            left = rho
+                .pow(self.gaps[i] - 1)
+                .mul(gamma.mul(v[i]) + rho.mul(left));
+            right = rho
+                .pow(self.gaps[j] - 1)
+                .mul(gamma.mul(v[j + 1]) + rho.mul(right));
+            out[i + 1] = out[i + 1] + left;
+            out[j] = out[j] + right;
+        }
+        out
     }
 
     /// log |S|.
@@ -641,10 +597,6 @@ impl Long {
         match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_log(th),
             _ => {
-                let sum = |p: Vec<Dual>| {
-                    p.into_iter()
-                        .fold(Dual::constant(0.0), |acc, x| acc + x.ln())
-                };
                 // Differentiate m log(variance) without squaring the variance or its reciprocal.
                 let v = th(0);
                 let scale = Dual {
@@ -665,8 +617,22 @@ impl Long {
                         acc + th(1).chain(2.0 * p.root.ln(), slope, curvature)
                     });
                 }
-                let [td, to, nd, no] = tridiagonals(self.arma(), th, &self.gaps);
-                scale + sum(pivots(&nd, &no)) - sum(pivots(&td, &to))
+                // Differentiate the explained variance with the same pivots used for the solve.
+                let (rho, gamma) = self.ar_parameters(th);
+                let one = Dual::constant(1.0);
+                let mut explained = Dual::constant(0.0);
+                let mut variance = one;
+                let mut log = scale;
+                for (&gap, step) in self.gaps.iter().zip(&self.ar[1..]) {
+                    let below = rho.pow(gap - 1);
+                    let b = gamma.mul(below);
+                    let delta = (rho - gamma).mul(below);
+                    explained = b.mul(b) + delta.mul(delta).mul(explained).mul(variance.recip());
+                    variance = one - explained;
+                    variance.v = step.variance;
+                    log = log + variance.ln();
+                }
+                log
             }
         }
     }
@@ -792,11 +758,20 @@ impl Long {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
                 let variance = Scaled::new(self.th[0]);
-                let inner = tri_solve(&self.n[1], &self.n_piv, w);
-                tri_times(&self.t[0], &self.t[1], &inner)
-                    .into_iter()
-                    .map(|x| variance.divide(x))
-                    .collect()
+                let mut prediction = Product::default();
+                let mut out = Vec::with_capacity(w.len());
+                for (&y, step) in w.iter().zip(&self.ar) {
+                    let y = Product::new(y);
+                    out.push(y.minus(prediction).quotient(Product::new(step.variance)));
+                    prediction = step.gain.times(y).plus(step.carry.times(prediction));
+                }
+                let mut tail = Product::default();
+                for (e, step) in out.iter_mut().zip(&self.ar).rev() {
+                    let x = e.minus(step.gain.times(tail));
+                    tail = e.plus(step.carry.times(tail));
+                    *e = x;
+                }
+                out.into_iter().map(|x| variance.divide(x.0)).collect()
             }
         })
     }
@@ -941,7 +916,6 @@ impl Long {
     /// tr(S^-1 S_st) for local parameters s and t.
     fn second(&self, s: usize, t: usize) -> f64 {
         let th = seeded(&self.th, Some(s), Some(t));
-        let m = self.order.len();
         match self.covtype {
             CovType::Cs => 0.0,
             CovType::Csr if s == t => 0.0,
@@ -958,33 +932,26 @@ impl Long {
                             .map(|p| p.phi * p.second)
                             .sum::<f64>()
             }
-            CovType::Ar1 => {
-                let beside: f64 = self.t[1]
-                    .iter()
-                    .zip(&self.gaps)
-                    .map(|(o, &g)| o * th(1).pow(g).ab)
-                    .sum();
-                2.0 * beside
-            }
             _ => {
-                // For H = N^-1 and j > i, H_ij = u_i H_(i+1,j) by elimination.
-                // Thus (T H)_ij = edge_i H_(i+1,j). Accumulate the upper triangle
-                // against rho^(distance - 1), differentiating only the covariance.
-                let u = |i: usize| -self.n[1][i] / self.n_piv[i];
-                let mut diag = 1.0 / self.n_piv[m - 1];
+                // For i < j the inverse entry is gain_i times the intervening
+                // carries times c_j. Differentiate only the covariance factors.
+                let (rho, gamma) = self.ar_parameters(&th);
+                let mut h = 0.0;
                 let mut tail = Dual::constant(0.0);
                 let mut sum = Dual::constant(0.0);
-                for i in (0..m - 1).rev() {
-                    // Substitute N in N H = I to get the edge without dividing by rho - gamma.
-                    let below = th(1).pow(self.gaps[i] - 1);
-                    let phi = below.v * self.th[1];
-                    let edge = -self.th[2] * below.v / (1.0 - phi * phi) / self.n_piv[i];
-                    let row = below.mul(Dual::constant(diag) + tail);
-                    sum = sum + Dual::constant(edge).mul(row);
-                    tail = th(1).mul(Dual::constant(u(i))).mul(row);
-                    diag = 1.0 / self.n_piv[i] + u(i) * u(i) * diag;
+                for (i, step) in self.ar.iter().enumerate().rev() {
+                    let inv = 1.0 / step.variance;
+                    let c = step.carry.0 * step.gain.0 * h - inv;
+                    h = inv + step.carry.0 * step.carry.0 * h;
+                    if let Some(&gap) = self.gaps.get(i) {
+                        let row = rho.pow(gap - 1).mul(tail);
+                        sum = sum + Dual::constant(step.gain.0).mul(row);
+                        tail = Dual::constant(c) + Dual::constant(step.carry.0).mul(rho).mul(row);
+                    } else {
+                        tail = Dual::constant(c);
+                    }
                 }
-                2.0 * th(2).mul(sum).ab
+                2.0 * gamma.mul(sum).ab
             }
         }
     }
@@ -1005,9 +972,7 @@ mod tests {
             kron: None,
             th,
             start: 0,
-            t: [vec![], vec![]],
-            n: [vec![], vec![]],
-            n_piv: vec![],
+            ar: Vec::new(),
             logdet: 0.0,
         }
     }
@@ -1163,6 +1128,107 @@ mod tests {
         }
     }
 
+    #[test]
+    fn arma_zero_gamma_preserves_identity_and_derivatives_near_both_rho_endpoints() {
+        let n = 2001;
+        let mut v = vec![0.0; n];
+        v[..2].copy_from_slice(&[0.25, 4.0]);
+        let mut unit = vec![0.0; n];
+        unit[0] = 1.0;
+        let edge = 1.0_f64.next_down();
+        for rho in [edge, -edge] {
+            let b = unit_weight_block(CovType::Arma11, vec![1.0, rho, 0.0], n)
+                .factor()
+                .unwrap();
+            for result in [b.solve(&v), b.times(What::Value, &v)] {
+                for (i, &x) in result.iter().enumerate() {
+                    assert_eq!(x, v[i], "rho={rho}, i={i}");
+                }
+            }
+            assert!(b.times(What::D1(1), &v).iter().all(|&x| x == 0.0));
+
+            // At lag k the gamma derivative is rho^(k-1). Its square
+            // occurs twice for each of the n-k pairs in the product trace.
+            let gamma = b.times(What::D1(2), &unit);
+            let mixed = b.times(What::D2(1, 2), &unit);
+            assert_eq!(gamma[0], 0.0);
+            assert_eq!(mixed[0], 0.0);
+            assert_eq!(mixed[1], 0.0);
+            let mut trace = 0.0;
+            for k in 1..n {
+                let p = k as i32 - 1;
+                let d = rho.powi(p);
+                relative(gamma[k], d);
+                if p > 0 {
+                    relative(mixed[k], f64::from(p) * rho.powi(p - 1));
+                }
+                trace += 2.0 * (n - k) as f64 * d * d;
+            }
+            relative(b.trace2(What::D1(2), What::D1(2)), trace);
+            assert_eq!(b.trace2(What::D1(1), What::D1(2)), 0.0);
+        }
+    }
+
+    #[test]
+    fn arma_with_gaps_near_both_rho_endpoints() {
+        let levels = [0, 1, 3, 6, 10];
+        let v = [2.0, -1.0, 0.5, 3.0, -2.0];
+        for sign in [1.0, -1.0] {
+            let th = vec![1.25, sign * 1.0_f64.next_down(), sign * 0.25];
+            let matrix = dense(true, &th, &levels);
+            let mut b = unit_weight_block(CovType::Arma11, th, levels.len());
+            b.gaps = levels.windows(2).map(|w| w[1] - w[0]).collect();
+            let b = b.factor().unwrap();
+            let (inverse, logdet) = crate::mixed::cholesky_inverse(&matrix).unwrap();
+            relative(b.logdet, logdet);
+            for (got, expected) in [
+                (b.solve(&v), times(&inverse, &v)),
+                (b.times(What::Value, &v), times(&matrix, &v)),
+            ] {
+                for (a, e) in got.into_iter().zip(expected) {
+                    assert!((a - e).abs() < 1e-12, "{a} vs {e}");
+                }
+            }
+            // Dense contractions at the limit, where each off-diagonal is
+            // sign^lag / 4 at unit variance. The derivatives retain the lags.
+            for s in [1, 2] {
+                relative(b.trace(What::D1(s)), -sign * 10.0 / 3.0);
+            }
+            relative(b.trace(What::D2(1, 1)), -50.0 / 3.0);
+            relative(b.trace(What::D2(1, 2)), -40.0 / 3.0);
+            relative(b.trace2(What::D1(1), What::D1(1)), 451.0 / 18.0);
+            relative(b.trace2(What::D1(1), What::D1(2)), 100.0 / 9.0);
+        }
+    }
+
+    #[test]
+    fn arma_pivots_distinguish_nearly_singular_triples() {
+        // With gaps 1,1 the determinant is (1-rg)(1+rg-2g²).
+        // The large gaps leave less than 1e-23 coupling between triples.
+        for (rho, gamma, positive) in [
+            (-0.6527777777777776, 0.5625, true),
+            (0.04619565217391303, 0.71875, false),
+        ] {
+            let mut b = unit_weight_block(CovType::Arma11, vec![1.0, rho, gamma], 2001);
+            b.gaps = [1, 1, 128].into_iter().cycle().take(2000).collect();
+            assert_eq!(b.factor().is_some(), positive);
+        }
+    }
+
+    #[test]
+    fn ar_solve_keeps_small_innovations_before_dividing() {
+        let rho = 1.0_f64.next_down();
+        for (kind, th) in [
+            (CovType::Ar1, vec![1.0, rho]),
+            (CovType::Arma11, vec![1.0, rho, rho]),
+        ] {
+            let b = unit_weight_block(kind, th, 2001).factor().unwrap();
+            let x = b.solve(&[1.5; 2001]);
+            relative(x[0], 1.5 / (1.0 + rho));
+            relative(x[2000], 1.5 / (1.0 + rho));
+        }
+    }
+
     fn check_arma_scale(variance: f64) {
         // At rho = 0, triples separated by four levels are independent through order two.
         // Each correlation determinant is 1 - 2g^2 + 2g^3 rho - g^2 rho^2.
@@ -1170,7 +1236,11 @@ mod tests {
         let mut long = unit_weight_block(CovType::Arma11, vec![variance, 0.0, g], 2049);
         long.gaps = [1, 1, 4].into_iter().cycle().take(2048).collect();
         let long = long.factor().expect("positive definite triples");
-        assert!(long.n_piv.iter().all(|p| p.is_finite() && *p > 0.0));
+        assert!(
+            long.ar
+                .iter()
+                .all(|p| p.variance.is_finite() && p.variance > 0.0)
+        );
         let n = 683.0;
         let det = 1.0 - 2.0 * g * g;
         let close = |got: f64, expected: f64| {
@@ -1675,7 +1745,7 @@ mod tests {
     }
 
     #[test]
-    fn tridiagonal_forms_match_the_dense_structure() {
+    fn ar_innovations_match_the_dense_structure() {
         let levels = [0usize, 1, 3, 4, 7, 8, 9];
         let gaps: Vec<usize> = levels.windows(2).map(|w| w[1] - w[0]).collect();
         let v = [0.3, -1.2, 0.7, 2.0, -0.4, 1.1, 0.25];
