@@ -537,8 +537,13 @@ impl Engine {
                 let v = proximity(&command.measure, &rows[i], &rows[j]);
                 if !v.is_finite() {
                     let label = |k: usize| self.case_number(cases[k]);
+                    let reason = if v.is_infinite() {
+                        "exceeds the numeric range"
+                    } else {
+                        "is undefined"
+                    };
                     return Err(Error(format!(
-                        "CLUSTER: the {} of cases {} and {} is undefined",
+                        "CLUSTER: the {} of cases {} and {} {reason}",
                         measure_name(&command.measure),
                         label(i),
                         label(j)

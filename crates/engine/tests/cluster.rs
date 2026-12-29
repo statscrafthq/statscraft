@@ -505,6 +505,13 @@ fn errors_and_warnings() {
          CLUSTER b1 TO b5 /MEASURE=JACCARD.",
     );
     assert!(e.contains("undefined"), "{e}");
+    for value in [-1e308, 1e308] {
+        let e = error(&format!("IF ($CASENUM = 3) x = {value:e}.\nCLUSTER x y."));
+        assert!(
+            e.contains("Squared Euclidean Distance of cases 1 and 3 exceeds the numeric range"),
+            "{e}"
+        );
+    }
     let e = error("CLUSTER x y /SAVE=CLUSTER(2) /METHOD=SINGLE(b).");
     assert!(e.contains("already exists"), "{e}");
 }
