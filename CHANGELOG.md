@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.3 (2026-12-29)
+
+MIXED and GENLINMIXED now keep long ARMA11 series accurate when the autoregressive parameter is close to either -1 or 1. Long AR1 series also retain small prediction errors at these extremes.
+
 ## 0.76.2 (2026-12-29)
 
 GLM and UNIANOVA now keep robust standard errors, Wald tests and saved coefficient correlations accurate when regression weights are very large or very small. Tests against a large reference value also retain small differences that can disappear when the intercept is rounded.
