@@ -93,7 +93,7 @@ use crate::glm::{
     covariate_values, effects_of, emmeans_l, find_effect, intercept_term, key_value_text, l_row,
     parameter_name, percent_title,
 };
-use crate::matrix::{Matrix, symmetric_eigen};
+use crate::matrix::{Matrix, geometric_mean, symmetric_eigen};
 use crate::npar_tests::text;
 use crate::regression::{plain, table};
 use crate::shown::{Show, Shown};
@@ -1152,17 +1152,6 @@ fn add_to(acc: &mut Matrix, m: &Matrix) {
         for (a, b) in r.iter_mut().zip(s) {
             *a += b;
         }
-    }
-}
-
-fn geometric_mean(a: f64, b: f64) -> f64 {
-    let product = a * b;
-    if product.is_normal() {
-        product.sqrt()
-    } else if a == b && a > 0.0 {
-        a
-    } else {
-        a.sqrt() * b.sqrt()
     }
 }
 

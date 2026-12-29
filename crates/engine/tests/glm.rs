@@ -1641,6 +1641,79 @@ fn robust_standard_errors_with_a_regression_weight() {
 }
 
 #[test]
+fn robust_covariance_cancels_the_common_regression_weight() {
+    // At either x, the paired residuals are -1 and 1 before scaling.
+    // X'X = 4I, so HC0 gives I/4 and every leverage is 1/2.
+    let data = "DATA LIST FREE /x base.
+BEGIN DATA.
+-1 -2
+-1 0
+1 4
+1 6
+END DATA.\n";
+    for (hc, factor) in [1.0_f64, 2.0, 2.0, 4.0, 2.0].into_iter().enumerate() {
+        for (weight, scale) in [
+            (1.0, 1.0_f64),
+            (1e-90, 1e-80),
+            (1e90, 1e80),
+            (1e-200, 1.0),
+            (1e200, 1.0),
+        ] {
+            let t = crate::common::run_on(
+                data,
+                &format!(
+                    "COMPUTE y=base*{scale:e}.\nCOMPUTE w={weight:e}.\n\
+                     UNIANOVA y WITH x /REGWGT=w /ROBUST=HC{hc} /LMATRIX=INTERCEPT 1; x 1 /DESIGN=x."
+                ),
+            );
+            for (row, ratio) in [("Intercept", 4.0), ("x", 6.0)] {
+                let se = robust_se(&t, row) / scale;
+                let stat = named_cell(&t, "Robust Parameter Estimates", row, "t");
+                assert!(
+                    close(se, factor.sqrt() / 2.0),
+                    "HC{hc} {weight:e} {row}: {se}"
+                );
+                assert!(close(stat, ratio / factor.sqrt()));
+            }
+            let wald = |column| named_cell(&t, "Robust Test Results", "Contrast", column);
+            assert_eq!(wald("Hypothesis df"), 2.0);
+            assert_eq!(wald("Error df"), 2.0);
+            assert!(close(wald("F"), 26.0 / factor));
+            assert!(close(wald("Sig."), factor / (factor + 26.0)));
+        }
+    }
+}
+
+#[test]
+fn robust_covariance_keeps_small_case_contributions() {
+    // Four influences of magnitude a/4 together give the smallest positive variance.
+    let a = 2.0_f64.powi(-536);
+    let t = crate::common::run_on(
+        "DATA LIST FREE /x e.\nBEGIN DATA.\n-1 -1\n-1 1\n1 -1\n1 1\nEND DATA.\n",
+        &format!("COMPUTE y=e*{a:e}.\nUNIANOVA y WITH x /ROBUST=HC0 /DESIGN=x."),
+    );
+    for row in ["Intercept", "x"] {
+        assert_eq!(robust_se(&t, row), a / 2.0);
+    }
+
+    // Only the two cases with small x have residuals. Their slope
+    // influences are opposite and each has magnitude x/2.
+    let x = 2.0_f64.powi(-130);
+    for w in [1.0, 2.0_f64.powi(996)] {
+        let t = crate::common::run_on(
+            &format!("DATA LIST FREE /x y.\nBEGIN DATA.\n1 0\n1 0\n{x:e} -1\n{x:e} 1\nEND DATA.\n"),
+            &format!(
+                "COMPUTE w={w:e}.\nUNIANOVA y WITH x /INTERCEPT=EXCLUDE /REGWGT=w /ROBUST=HC0 /DESIGN=x."
+            ),
+        );
+        assert!(close(
+            robust_se(&t, "x") / x,
+            std::f64::consts::FRAC_1_SQRT_2
+        ));
+    }
+}
+
+#[test]
 fn robust_needs_one_dependent_and_a_valid_estimator() {
     let mut engine = Engine::default();
     run(&mut engine, &format!("{ROBUST_DATA}COMPUTE y2 = y * 2."));
@@ -3116,6 +3189,45 @@ fn outfile_writes_covariances_correlations_and_the_design_matrix() {
     let intercept = values(&engine, "DES_1");
     assert_eq!(intercept.len(), 40);
     assert!(intercept.iter().all(|v| *v == Some(1.0)));
+}
+
+#[test]
+fn outfile_preserves_correlations_and_robust_errors_at_extreme_weights() {
+    for weight in ["1E-200", "1E200", "1E160"] {
+        let mut engine = Engine::default();
+        run(
+            &mut engine,
+            &format!(
+                "DATA LIST FREE /x y.
+BEGIN DATA.
+0 3
+0 1
+2 7
+2 9
+END DATA.
+COMPUTE w={weight}.
+DATASET DECLARE co.
+DATASET DECLARE hc.
+GLM y WITH x /REGWGT=w /ROBUST=HC0 /DESIGN=x /OUTFILE CORB(co) HCCOVB(hc).
+DATASET ACTIVATE co."
+            ),
+        );
+        // The intercept is the first mean. The slope is half the difference of means.
+        let r = -std::f64::consts::FRAC_1_SQRT_2;
+        for (name, want) in [("P1", [1.0, r]), ("P2", [r, 1.0])] {
+            let column = values(&engine, name);
+            for i in 0..2 {
+                assert!(close(column[i].unwrap(), want[i]), "{weight} {name} {i}");
+            }
+        }
+        run(&mut engine, "DATASET ACTIVATE hc.");
+        for (i, name) in ["P1", "P2"].iter().enumerate() {
+            let column = values(&engine, name);
+            let variance: f64 = [0.5, 0.25][i];
+            assert!(close(column[i].unwrap(), variance));
+            assert!(close(column[3].unwrap(), variance.sqrt()));
+        }
+    }
 }
 
 #[test]

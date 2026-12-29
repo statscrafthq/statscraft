@@ -4,6 +4,17 @@
 
 pub(crate) type Matrix = Vec<Vec<f64>>;
 
+pub(crate) fn geometric_mean(a: f64, b: f64) -> f64 {
+    let product = a * b;
+    if product.is_normal() {
+        product.sqrt()
+    } else if a == b && a > 0.0 {
+        a
+    } else {
+        a.sqrt() * b.sqrt()
+    }
+}
+
 /// A cross-product and the low part lost when rounding it to f64.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Product(pub(crate) f64, f64);

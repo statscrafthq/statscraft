@@ -39,7 +39,7 @@ use crate::dist::{
 };
 use crate::examine::Distribution;
 use crate::format::category_text;
-use crate::matrix::{Matrix, Product, multiply, sweep, transpose};
+use crate::matrix::{Matrix, Product, geometric_mean, multiply, sweep, transpose};
 use crate::npar_tests::text;
 use crate::oneway::{Group, group, posthoc_tables};
 use crate::regression::{plain, table};
@@ -2290,7 +2290,7 @@ impl Engine {
                 let mut row = vec![f64::NAN; size];
                 for &l in &estimated {
                     row[l] = if correlations {
-                        fit.ginv[j][l] / (fit.ginv[j][j] * fit.ginv[l][l]).sqrt()
+                        fit.ginv[j][l] / geometric_mean(fit.ginv[j][j], fit.ginv[l][l])
                     } else {
                         mse * fit.ginv[j][l]
                     };
@@ -5622,7 +5622,9 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
     let p = fit.p;
     let (b, g) = fit.working_model();
     let origin = fit.working_origin(0);
-    let mut meat = vec![vec![0.0; p]; p];
+    let mut covariance = vec![vec![0.0; p]; p];
+    let mut tiny: Option<Matrix> = None;
+    let mut influence = vec![0.0; p];
     for i in 0..d.rows() {
         let mut x = fit.row(d, i);
         if let Some(c) = &fit.centred {
@@ -5634,34 +5636,68 @@ fn robust_covariance(d: &Data, fit: &Fit, hc: u8) -> Matrix {
         }
         let fitted: f64 = (0..p).map(|j| x[j] * b[j][0]).sum();
         let e = (d.y[i][0] - origin) - fitted;
-        let h: f64 = d.g[i]
-            * (0..p)
-                .map(|a| x[a] * (0..p).map(|b| g[a][b] * x[b]).sum::<f64>())
-                .sum::<f64>();
-        let u = d.g[i] * e * e;
+        // Put half of the weight exponent on each copy of x in the
+        // leverage. A large weight can otherwise erase G x before it cancels.
+        let ew = exponent(d.g[i]);
+        let mut shift = ew / 2;
+        if shift < 0 && x.iter().any(|&v| v != 0.0 && !scale(v, shift).is_normal()) {
+            shift = 0;
+        }
+        if shift != 0 {
+            for v in &mut x {
+                *v = scale(*v, shift);
+            }
+        }
+        for (v, row) in influence.iter_mut().zip(g) {
+            *v = row.iter().zip(&x).map(|(a, b)| a * b).sum();
+        }
+        let h =
+            scale(d.g[i], -2 * shift) * x.iter().zip(&influence).map(|(a, b)| a * b).sum::<f64>();
         // a case with leverage 1 (alone in its cell) has no residual and adds nothing
-        let omega = if hc >= 2 && 1.0 - h < 1e-10 {
-            0.0
-        } else {
-            match hc {
-                0 => u,
-                1 => u * n / (n - rank),
-                2 => u / (1.0 - h),
-                3 => u / ((1.0 - h) * (1.0 - h)),
-                _ => u / (1.0 - h).powf((4.0_f64).min(n * h / rank)),
-            }
+        if hc >= 2 && 1.0 - h < 1e-10 {
+            continue;
+        }
+        let adjustment = match hc {
+            0 => 1.0,
+            1 => (n / (n - rank)).sqrt(),
+            2 => 1.0 / (1.0 - h).sqrt(),
+            3 => 1.0 / (1.0 - h),
+            _ => 1.0 / (1.0 - h).powf(0.5 * (4.0_f64).min(n * h / rank)),
         };
-        let weight = d.f[i] * d.g[i] * omega;
-        for a in 0..p {
-            if x[a] == 0.0 {
-                continue;
-            }
-            for b in 0..p {
-                meat[a][b] += weight * x[a] * x[b];
+        // A common weight factor cancels between g_i and G x_i. Combine
+        // their exponents with the residual's before forming the outer product.
+        let er = exponent(e);
+        let factor = scale(d.g[i], -ew) * scale(e, -er) * adjustment * d.f[i].sqrt();
+        for v in &mut influence {
+            let ev = exponent(*v);
+            *v = scale(scale(*v, -ev) * factor, ew - shift + er + ev);
+        }
+        if influence.iter().all(|&v| v == 0.0 || (v * v).is_normal()) {
+            accumulate(&mut covariance, &influence, 1.0);
+            continue;
+        }
+        // Several products below the subnormal range can add to a
+        // representable variance. Round those terms only after summing.
+        for (a, &u) in influence.iter().enumerate() {
+            for (b, &v) in influence.iter().enumerate() {
+                let product = u * v;
+                if u != 0.0 && v != 0.0 && product.abs() < f64::MIN_POSITIVE {
+                    let small = tiny.get_or_insert_with(|| vec![vec![0.0; p]; p]);
+                    small[a][b] += scale(u, 511) * scale(v, 511);
+                } else {
+                    covariance[a][b] += product;
+                }
             }
         }
     }
-    multiply(&multiply(g, &meat), g)
+    if let Some(tiny) = tiny {
+        for (row, extra) in covariance.iter_mut().zip(tiny) {
+            for (v, term) in row.iter_mut().zip(extra) {
+                *v += scale(term, -1022);
+            }
+        }
+    }
+    covariance
 }
 
 /// The Wald F tests of L B = 0 for each group of rows in `groups` (rows and their values L b)
