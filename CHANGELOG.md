@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.2 (2026-12-29)
+
+GLM and UNIANOVA now keep robust standard errors, Wald tests and saved coefficient correlations accurate when regression weights are very large or very small.
+
 ## 0.76.1 (2026-12-29)
 
 GLM, UNIANOVA, MIXED and GENLINMIXED now keep the correct predictors when very large or small weights distort intermediate products. Mixed models also avoid false fit failures and incorrect Pearson residuals, standard errors and correlations between coefficients at these scales.
