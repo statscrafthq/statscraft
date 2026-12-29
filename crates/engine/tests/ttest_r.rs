@@ -225,6 +225,25 @@ fn the_one_sample_test_and_its_effect_sizes_agree_with_r() {
 }
 
 #[test]
+fn repeated_variables_keep_each_one_sample_effect_in_order() {
+    let t = run("T-TEST /TESTVAL=9 /VARIABLES=a b a /CRITERIA=CI(.90).");
+    let rows = &t
+        .iter()
+        .find(|t| t.title == "One-Sample Effect Sizes")
+        .unwrap()
+        .rows;
+    assert_eq!(rows.len(), 6);
+    assert_eq!(rows[..2], rows[4..]);
+    assert_ne!(rows[0][4], rows[2][4]);
+    near(
+        at(&t, "One-Sample Effect Sizes", "a", "Lower"),
+        0.292751666437,
+        1e-8,
+        "lower",
+    );
+}
+
+#[test]
 fn the_paired_test_and_its_effect_sizes_agree_with_r() {
     let t = run("T-TEST PAIRS=a WITH b (PAIRED).");
     let title = "Paired Samples Test";

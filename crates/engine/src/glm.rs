@@ -1495,6 +1495,9 @@ fn centring(
             parent[e.start + k] = own.or(has_intercept.then_some(0));
         }
     }
+    if parent.iter().all(Option::is_none) {
+        return vec![None; p];
+    }
     // the mean as the first value plus the mean of the deviations from it, so values far from 0
     // and close together keep their digits
     let mut first: Vec<Option<f64>> = vec![None; p];

@@ -340,6 +340,7 @@ impl Engine {
 }
 
 fn one_sample(run: &mut Run, command: &TTest, variables: &[Variable], value: f64) -> Vec<Table> {
+    let mut intervals = std::collections::HashMap::new();
     let complete: Vec<usize> = run
         .cases()
         .filter(|&c| variables.iter().all(|v| run.valid(v, c)))
@@ -385,7 +386,9 @@ fn one_sample(run: &mut Run, command: &TTest, variables: &[Variable], value: f64
             let r = moments(&run.pairs(variable, &cases, true));
             let (d, s) = (r.mean - value, r.sd());
             let t = d / (s / r.w.sqrt());
-            let limits = noncentral_limits(t, r.w - 1.0, run.alpha, r.w.sqrt());
+            let limits = *intervals
+                .entry((t.to_bits(), r.w.to_bits()))
+                .or_insert_with(|| noncentral_limits(t, r.w - 1.0, run.alpha, r.w.sqrt()));
             let rows = cohen_hedges("Cohen's d", s, d / s, limits, hedges_j(r.w - 1.0));
             effects.extend(effect_rows(&[name], rows));
         }
