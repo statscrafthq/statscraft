@@ -1588,13 +1588,8 @@ fn sweep_judged(
         // be a column: it is kept when its raw part is not in what is already swept
         let size = if centred[k] { raw[k][k] } else { own[k] };
         if size > 0.0 && pivot > eps * own[k] && (!centred[k] || pivot > 1e-14 * raw[k][k]) {
-            // Keep the original design arithmetic for every rank decision.
-            crate::matrix::sweep_with(&mut out, k, |i, j, a, b, pivot| {
-                if i < own.len() && j < own.len() {
-                    a * b / pivot
-                } else {
-                    partial::sweep_product(a, b, pivot)
-                }
+            crate::matrix::sweep_with(&mut out, k, |_, _, a, b, pivot| {
+                partial::sweep_product(a, b, pivot)
             });
             swept[k] = true;
         }

@@ -3063,6 +3063,29 @@ fn nth(tables: &[Table], title: &str, n: usize, row: &str, column: &str) -> f64 
         .unwrap_or_else(|| panic!("{title} {n}: no {row} / {column}"))
 }
 
+#[test]
+fn common_regression_weight_preserves_the_slope_and_coefficient_correlation() {
+    // Paired errors of +1 and -1 about 2 + 3x. The inverse of X'X gives
+    // corr(intercept, slope) = -sum(x) / sqrt(n * sum(x^2)).
+    for order in ["", "SORT CASES BY base(D).\n"] {
+        for (w, scale) in [(1.0, 1.0_f64), (1e200, 1e-100), (1e-200, 1e100)] {
+            let (_, t) = run(&format!(
+                "DATA LIST FREE /x base.\nBEGIN DATA.\n0 1\n0 3\n1 4\n1 6\n3 10\n3 12\nEND DATA.\n\
+                 {order}COMPUTE y=base*{scale:e}.\nCOMPUTE w={w:e}.\n\
+                 MIXED y WITH x /FIXED=x /REGWGT=w /PRINT=SOLUTION CORB."
+            ));
+            let estimates = "Estimates of Fixed Effects";
+            let corb = "Correlation Matrix for Estimates of Fixed Effects";
+            for (row, want) in [("Intercept", 2.0), ("x", 3.0)] {
+                let got = nth(&t, estimates, 0, row, "Estimate") / scale;
+                assert!((got - want).abs() < 1e-10, "{w:e} {order} {row}: {got}");
+            }
+            let r = nth(&t, corb, 0, "Intercept", "x");
+            assert!((r + 4.0 / 30f64.sqrt()).abs() < 1e-10, "{w:e} {order} {r}");
+        }
+    }
+}
+
 const LINE: &str = "DATA LIST FREE /x y.
 BEGIN DATA.
 -1 0

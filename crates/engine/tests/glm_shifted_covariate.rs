@@ -1080,6 +1080,29 @@ BEGIN DATA
 5 7 11
 6 6 8
 END DATA.\n";
+    for w in [1.0, 1e200, 1e-200] {
+        let tables = crate::common::run_on(
+            data,
+            &format!(
+                "COMPUTE w={w:E}.
+                 COMPUTE z=2*b.
+                 UNIANOVA y WITH a b z /REGWGT=w /METHOD=SSTYPE(1) /DESIGN=a b z."
+            ),
+        );
+        assert_eq!(value(&tables, BETWEEN, "Corrected Model", "df"), 2.0);
+        assert_eq!(value(&tables, BETWEEN, "z", "df"), 0.0);
+        for (term, ss) in [
+            ("b", 12.071428571428575),
+            ("Corrected Model", 33.8),
+            ("Error", 7.7),
+        ] {
+            same(
+                value(&tables, BETWEEN, term, "Type I Sum of Squares") / w,
+                ss,
+                term,
+            );
+        }
+    }
     for (x, y) in [("1E72", "1E95"), ("1E-72", "1E-98")] {
         let tables = crate::common::run_on(
             data,
