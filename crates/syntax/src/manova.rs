@@ -265,6 +265,9 @@ pub struct ManovaAnalysis {
     pub covariates: Vec<VarItem>,
 }
 
+/// A factor name and its partition sizes as (repetitions, degrees of freedom) pairs.
+pub type ManovaPartition = (String, Vec<(u32, u32)>);
+
 /// The settings a DESIGN uses.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ManovaDesign {
@@ -272,7 +275,7 @@ pub struct ManovaDesign {
     pub terms: Option<Vec<ManovaTerm>>,
     pub error: Option<ManovaError>,
     pub contrasts: Vec<(String, Contrast)>,
-    pub partitions: Vec<(String, Vec<u32>)>,
+    pub partitions: Vec<ManovaPartition>,
     pub sequential: bool,
     pub constant: bool,
     /// METHOD=CHOLESKY instead of QR: the same estimates, but no REDUNDANCY table.
@@ -1142,10 +1145,9 @@ pub(crate) fn manova(p: &mut Parser) -> PResult<Command> {
                 while !p.eat(Punct::RParen) {
                     let n = whole(p, "a partition size")?;
                     if p.eat(Punct::Star) {
-                        let size = whole(p, "a partition size")?;
-                        sizes.extend(std::iter::repeat_n(size, n as usize));
+                        sizes.push((n, whole(p, "a partition size")?));
                     } else {
-                        sizes.push(n);
+                        sizes.push((1, n));
                     }
                     p.eat(Punct::Comma);
                 }
@@ -1409,7 +1411,7 @@ mod tests {
     #[test]
     fn partitions_and_unsupported_parts() {
         let m = manova("MANOVA y BY t(1,12) /PARTITION(t)=(3*2,4) /DESIGN t(2).");
-        assert_eq!(m.designs[0].partitions[0].1, vec![2, 2, 2, 4]);
+        assert_eq!(m.designs[0].partitions[0].1, vec![(3, 2), (1, 4)]);
         let all = manova("MANOVA y BY t(1,3) /PRINT=DESIGN(ALL) PARAMETERS(ALL) /DESIGN.");
         let pr = all.designs[0].print;
         assert!(pr.overall && pr.oneway && pr.decomp && pr.collinearity);

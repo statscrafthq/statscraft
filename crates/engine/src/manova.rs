@@ -2242,24 +2242,28 @@ enum Kind {
 /// The contrast columns (1-based in the basis) of partition `n` of a factor, or all of them.
 fn partition(d: &ManovaDesign, f: &Factor, n: Option<u32>) -> Result<Vec<usize>, Error> {
     let df = f.k - 1;
-    let mut sizes: Vec<usize> = d
+    let runs = d
         .partitions
         .iter()
         .rev()
         .find(|(name, _)| name.eq_ignore_ascii_case(&f.name))
-        .map_or_else(
-            || vec![1; df],
-            |(_, s)| s.iter().map(|&x| x as usize).collect(),
-        );
-    let sum: usize = sizes.iter().sum();
-    if sum > df {
-        return Err(err(format!(
-            "PARTITION({}) has more than its {df} degrees of freedom",
-            f.name
-        )));
+        .map(|(_, runs)| runs.as_slice());
+    let default = [(df as u32, 1)];
+    let mut used = 0;
+    let mut sizes = Vec::new();
+    for &(count, size) in runs.unwrap_or(&default) {
+        let (count, size) = (count as usize, size as usize);
+        if size == 0 || count > (df - used) / size {
+            return Err(err(format!(
+                "PARTITION({}) has more than its {df} degrees of freedom",
+                f.name
+            )));
+        }
+        used += count * size;
+        sizes.extend(std::iter::repeat_n(size, count));
     }
-    if sum < df {
-        sizes.push(df - sum);
+    if used < df {
+        sizes.push(df - used);
     }
     let Some(n) = n else {
         return Ok((1..=df).collect());

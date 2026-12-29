@@ -475,6 +475,16 @@ fn nested_design_and_numbered_error_terms() {
 }
 
 #[test]
+fn partition_sizes_must_fit_the_factor_before_expansion() {
+    for sizes in ["99999999999999999999*2,4", "4294967295*1", "1,2*1"] {
+        let message = run_error(&format!(
+            "{DATA}\nMANOVA y3 BY a(1,3) /PARTITION(a)=({sizes}) /DESIGN a(2)."
+        ));
+        assert!(message.contains("2 degrees of freedom"), "{message}");
+    }
+}
+
+#[test]
 fn contrasts_partitions_and_the_constant() {
     let t = run(&format!(
         "{DATA}\nMANOVA y2 BY a(1,3) /CONTRAST(a)=SIMPLE(1) /PRINT=PARAM.\n\
