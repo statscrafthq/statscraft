@@ -507,7 +507,7 @@ fn long_unstructured_subject_names_the_available_covariance_types() {
         crate::mixed::LONG_SERIES
     ));
     assert!(
-        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"),
+        error.contains("IDENTITY, DIAGONAL, VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most 32 distinct positions per subject to lie exactly on a straight line in SPCOORDS"),
         "{error}"
     );
 }
@@ -524,7 +524,8 @@ fn long_spatial_lines_match_distance_along_each_subject() {
     }
     data.push_str("END DATA.\nCOMPUTE one=1.\nCOMPUTE z=MOD(wave+id,7)-3.\nCOMPUTE y=y+0.4*z.\nCOMPUTE w=1+MOD(wave,5)/8.\n");
     let mut bent = data.clone();
-    for wave in [1500, 1503, 1506, 1509, 1512] {
+    for i in 0..33 {
+        let wave = 1500 + 3 * i;
         let u = f64::from(12 * wave);
         let shifted = if wave % 2 == 0 {
             u.next_up()
@@ -549,7 +550,7 @@ fn long_spatial_lines_match_distance_along_each_subject() {
         ] {
             let line = fit.replace("pos", "origin u v");
             assert!(crate::common::fails_on(&bent, &line).contains(
-                "Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"
+                "Both spatial types require all but at most 32 distinct positions per subject to lie exactly on a straight line in SPCOORDS"
             ));
             for order in ["", "COMPUTE k=MOD(31*wave,2001).\nSORT CASES BY k (D).\n"] {
                 let results = |cmd: &str| {
@@ -643,6 +644,32 @@ fn long_spatial_four_extra_sites() {
             "repeat prediction",
         );
     }
+}
+
+#[test]
+fn long_spatial_32_extra_sites() {
+    // At eight adjacent stations, sample four more points at right angles to the line.
+    let mut sites = Vec::new();
+    for station in 997..=1004 {
+        let t = f64::from(station);
+        for step in 1..=4 {
+            let d = f64::from(step) / 2.0;
+            sites.push((3.0 * t + 4.0 * d, -4.0 * t + 3.0 * d));
+        }
+    }
+    check_extra_sites(
+        &extra_site_data(&sites),
+        5587.64300761279,
+        (1.25876068257, 0.04254353),
+        [
+            (1.99844116848, 0.02904228882),
+            (0.2991755224, 0.00757860933),
+        ],
+        [
+            ("SP_EXPONENTIAL", 3.59966055877, 0.22522919, 7.14137650175),
+            ("SP_POWER", 0.75744528767, 0.01316597, 0.86933300127),
+        ],
+    );
 }
 
 fn extra_site_data(sites: &[(f64, f64)]) -> String {

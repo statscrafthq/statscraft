@@ -4043,7 +4043,7 @@ impl Engine {
                         )
                     };
                     return Err(Error(format!(
-                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}. Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"
+                        "MIXED: a subject of {subject} has {big} cases. Over {LARGEST_GROUP} cases the residual structure must be {types}. Both spatial types require all but at most 32 distinct positions per subject to lie exactly on a straight line in SPCOORDS"
                     )));
                 }
                 // each GROUPING level's block covers the levels its cases have, numbered in

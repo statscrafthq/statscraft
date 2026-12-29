@@ -28,7 +28,7 @@ The command fits a linear mixed model to one dependent. The fixed part is the in
 
 Each RANDOM adds one covariance block per subject, the same for all; subjects and RANDOM subcommands are independent, and INTERCEPT is never implied there. Without SUBJECT the whole file is one subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases, choose ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN\_AR1, UN\_CS, SP\_EXPONENTIAL or SP\_POWER.
 
-For both spatial types, each subject with more than 2000 cases can have up to four distinct positions off a straight line in SPCOORDS. All other positions must lie exactly on that line. The fit uses the actual distances between positions.
+For both spatial types, each subject with more than 2000 cases can have up to 32 distinct positions off a straight line in SPCOORDS. All other positions must lie exactly on that line. The fit uses the actual distances between positions.
 
 These fits avoid storing the full residual matrix. UN\_AR1 and UN\_CS fit the observed pairs.
 

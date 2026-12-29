@@ -173,9 +173,21 @@ impl Edge<'_> {
         } else {
             (other, self)
         };
-        let x = e.column(f.b, step) - e.column(f.a, step).mul(Dual::constant(f.p.phi));
+        let left = e.column(f.b, step);
+        let right = e.column(f.a, step).mul(Dual::constant(f.p.phi));
+        let x = left - right;
+        let mut v = x.v / f.p.root;
+        // Beyond almost collinear sites the two columns can cancel. Use
+        // the transposed calculation if it subtracts smaller terms.
+        if x.v.abs() < left.v.min(right.v) {
+            let u = f.column(e.b, step).v;
+            let w = e.p.phi * f.column(e.a, step).v;
+            if u.max(w) / e.p.root < left.v.max(right.v) / f.p.root {
+                v = (u - w) / e.p.root;
+            }
+        }
         Dual {
-            v: x.v / f.p.root,
+            v,
             a: x.a / f.p.root,
             b: x.b / f.p.root,
             ab: x.ab / f.p.root,

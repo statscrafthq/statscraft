@@ -4397,7 +4397,7 @@ fn a_repeated_subject_over_2000_cases_needs_a_structure_of_few_parameters() {
         );
         assert!(
             message.contains(
-                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most four distinct positions per subject to lie exactly on a straight line in SPCOORDS"
+                "ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER. Both spatial types require all but at most 32 distinct positions per subject to lie exactly on a straight line in SPCOORDS"
             ),
             "{message}"
         );

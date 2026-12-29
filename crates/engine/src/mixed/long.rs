@@ -1498,13 +1498,18 @@ mod tests {
                 vec![2.0, 0.0],
                 vec![4.0, 0.0],
                 vec![1.0, gap],
+                vec![0.5, gap],
             ];
-            let mut b = unit_weight_block(CovType::SpExp, vec![1.0, 2.0], 4);
-            b.transitions = transitions(b.covtype, &b.th, &b.order[..3], |i| &coords[i], 1.0);
-            b.add_sites(|i| &coords[i], 1.0).unwrap();
-            // The difference in the two exponents is gap^2 / 6 to leading order.
-            let expected = (-1.5_f64).exp() / (6.0 * (1.0 - (-2.0_f64).exp()).sqrt());
-            relative(b.residual(&[0.0, 0.0, gap.powi(-2), 0.0])[3], expected);
+            for n in [4, 5] {
+                let mut b = unit_weight_block(CovType::SpExp, vec![1.0, 2.0], n);
+                b.transitions = transitions(b.covtype, &b.th, &b.order[..3], |i| &coords[i], 1.0);
+                b.add_sites(|i| &coords[i], 1.0).unwrap();
+                // The difference in the two exponents is gap^2 / 6 to leading order.
+                let expected = (-1.5_f64).exp() / (6.0 * (1.0 - (-2.0_f64).exp()).sqrt());
+                let mut input = vec![0.0; n];
+                input[2] = gap.powi(-2);
+                relative(b.residual(&input)[3], expected);
+            }
         }
     }
 

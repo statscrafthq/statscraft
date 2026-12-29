@@ -5428,7 +5428,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  subject. REPEATED orders the levels of its variables and gives each SUBJECT (required) a residual\n\
                  block; without it the residuals share one variance. For a REPEATED subject with more than 2000 cases,\n\
                  choose ID, DIAG, VC, AR1, ARMA11, CS, CSR, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
-                 For both spatial types, each subject with more than 2000 cases can have up to four distinct positions\n\
+                 For both spatial types, each subject with more than 2000 cases can have up to 32 distinct positions\n\
                  off a straight line in SPCOORDS. All other positions must lie exactly on that line. The fit uses the actual distances between positions.\n\
                  These fits avoid storing the full residual matrix. UN_AR1 and UN_CS fit the observed pairs.\n\
                  UN_AR1 counts steps between ordered waves in the residual group, including waves\n\
@@ -5594,7 +5594,7 @@ pub(crate) static COMMANDS: &[CommandSpec] = &[
                  be correlated as COVARIANCE_TYPE says; a model with neither is a generalized linear model of the fixed effects. A\n\
                  subject of more than 2000 repeated measures needs COVARIANCE_TYPE IDENTITY, DIAGONAL,\n\
                  VARIANCE_COMPONENTS, AR1, ARMA11, COMPOUND_SYMMETRY, UN_AR1, UN_CS, SP_EXPONENTIAL or SP_POWER.\n\
-                 For both spatial types, each subject with more than 2000 cases can have up to four distinct positions\n\
+                 For both spatial types, each subject with more than 2000 cases can have up to 32 distinct positions\n\
                  off a straight line in SPCOORDS. All other positions must lie exactly on that line. The fit uses the actual distances between positions.\n\
                  These fits avoid storing the full residual matrix. UN_AR1 and UN_CS fit the observed pairs.\n\
                  UN_AR1 counts steps between ordered waves in the residual group, including waves\n\

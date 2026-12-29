@@ -1,10 +1,47 @@
 use super::{Scaled, coordinate_order, line_gap, on_line};
 
-const MAX_EXTRA: usize = 4;
+const MAX_EXTRA: usize = 32;
 
-// Any eligible line contains a pair among the first six distinct sites.
-// With ten sites it must contain at least six, so two such lines would
-// share at least two sites and coincide.
+fn choose_line(coords: &[Vec<f64>], sample: &[(usize, usize)]) -> Option<(usize, usize)> {
+    // At most MAX_EXTRA disjoint pairs can contain an extra site. Two
+    // qualifying lines in a full sample would share at least two sites.
+    if sample.len() == 2 * (MAX_EXTRA + 1) {
+        return sample.chunks_exact(2).find_map(|pair| {
+            let (a, b) = (pair[0].0, pair[1].0);
+            let outside = sample
+                .iter()
+                .filter(|&&(j, _)| !on_line(coords, &[a, b, j]));
+            (outside.take(MAX_EXTRA + 1).count() <= MAX_EXTRA).then_some((a, b))
+        });
+    }
+
+    // With fewer sites several lines can qualify. Prefer more distinct
+    // positions on the line, then more measurements, then the first pair.
+    let prefix = &sample[..sample.len().min(MAX_EXTRA + 2)];
+    let mut best = (MAX_EXTRA + 1, 0);
+    let mut line = None;
+    for (i, &(a, _)) in prefix.iter().enumerate() {
+        'pairs: for &(b, _) in &prefix[i + 1..] {
+            let mut cost = (0, 0);
+            for &(j, count) in sample {
+                if j != a && j != b && !on_line(coords, &[a, b, j]) {
+                    cost.0 += 1;
+                    cost.1 += count;
+                    if cost >= best {
+                        continue 'pairs;
+                    }
+                }
+            }
+            if 2 * cost.0 + 1 < sample.len() {
+                return Some((a, b));
+            }
+            best = cost;
+            line = Some((a, b));
+        }
+    }
+    line
+}
+
 fn extra_sites(coords: &[Vec<f64>], cases: &[usize]) -> Option<Vec<usize>> {
     let mut sample: Vec<(usize, usize)> = Vec::new();
     let mut tail = cases.iter().copied();
@@ -19,28 +56,7 @@ fn extra_sites(coords: &[Vec<f64>], cases: &[usize]) -> Option<Vec<usize>> {
         }
     }
 
-    // For small sets prefer fewer off-line measurements on a tie. This
-    // preserves the choice when a single case could be separated before.
-    let prefix = &sample[..sample.len().min(MAX_EXTRA + 2)];
-    let mut best = None;
-    for (i, &(a, _)) in prefix.iter().enumerate() {
-        for &(b, _) in &prefix[i + 1..] {
-            let mut cost = (0, 0);
-            for &(j, count) in &sample {
-                if j != a && j != b && !on_line(coords, &[a, b, j]) {
-                    cost.0 += 1;
-                    cost.1 += count;
-                    if cost.0 > MAX_EXTRA {
-                        break;
-                    }
-                }
-            }
-            if cost.0 <= MAX_EXTRA && best.is_none_or(|(prev, _, _)| cost < prev) {
-                best = Some((cost, a, b));
-            }
-        }
-    }
-    let (_, a, b) = best?;
+    let (a, b) = choose_line(coords, &sample)?;
     let mut sites = Vec::new();
     for i in sample.into_iter().map(|(i, _)| i).chain(tail) {
         if sites.iter().any(|&j| coords[j] == coords[i]) || on_line(coords, &[a, b, i]) {
@@ -211,13 +227,49 @@ mod tests {
         ];
         let mut cases: Vec<_> = (0..coords.len()).collect();
         check(&coords, &mut cases[..13], 0);
-        assert!(layout(&coords, &cases).is_none());
+        assert_eq!(layout(&coords, &cases).unwrap().1.len(), 7);
     }
 
     #[test]
     fn seven_points_on_a_parabola_need_five_extra_sites_even_with_ties() {
         let coords = [0., 1., 2., 3., 4., 5., 6.].map(|x| vec![x, x * x]);
         let cases = [4, 4, 0, 4, 2, 0, 6, 1, 4, 3, 5];
+        let (order, extra) = layout(&coords, &cases).unwrap();
+        assert_eq!(order, [2, 5, 0, 1, 3, 8]);
+        assert_eq!(extra, [4, 6, 7, 9, 10]);
+    }
+
+    #[test]
+    fn only_the_last_pair_in_the_sample_is_on_the_line() {
+        let mut coords = Vec::new();
+        for i in 1..=32 {
+            let x = f64::from(i);
+            coords.push(vec![x, x * x]);
+            coords.push(vec![x, 0.0]);
+        }
+        coords.extend([
+            vec![33.0, 0.0],
+            vec![34.0, 0.0],
+            vec![1.0, 1.0],
+            vec![35.0, 0.0],
+            vec![36.0, f64::from_bits(1)],
+        ]);
+        let cases: Vec<_> = (0..coords.len()).collect();
+        let (line, extra) = layout(&coords, &cases[..68]).unwrap();
+        assert_eq!(line.len(), 35);
+        assert_eq!(extra.len(), 33);
+        assert_eq!(&extra[..2], &[0, 66]);
+        assert!(layout(&coords, &cases).is_none());
+        assert!(layout(&coords, &cases[4..]).is_some());
+    }
+
+    #[test]
+    fn a_parabola_leaves_all_but_two_positions_off_the_line() {
+        let coords: Vec<_> = (0..35)
+            .map(|i| vec![f64::from(i), f64::from(i * i)])
+            .collect();
+        let cases: Vec<_> = (0..coords.len()).collect();
+        assert_eq!(layout(&coords, &cases[..34]).unwrap().1.len(), 32);
         assert!(layout(&coords, &cases).is_none());
     }
 
