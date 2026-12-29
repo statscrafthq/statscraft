@@ -2,14 +2,7 @@
 //! by default and needs a throwaway server named by an environment variable; each test creates
 //! its own schema or database there and leaves it behind.
 //!
-//! ```text
-//! STATSCRAFT_PG_URL=postgres://postgres:PASSWORD@127.0.0.1:PORT/postgres \
-//! STATSCRAFT_MYSQL_URL=mysql://root:PASSWORD@127.0.0.1:PORT/any_database \
-//! STATSCRAFT_MARIADB_URL=mysql://root:PASSWORD@127.0.0.1:PORT/any_database \
-//!   cargo test -p statscraft-openstatspec --test openstatspec -- --ignored servers::
-//! ```
-//!
-//! STATSCRAFT_MARIADB10_URL, when set, names a MariaDB 10.11 server, which must be refused.
+//! Run the Server tests workflow for the complete matrix, including certificate checks.
 
 use crate::common;
 
@@ -23,13 +16,10 @@ use statscraft_openstatspec::catalog::{prepare, read_dataset, write_dataset};
 use statscraft_openstatspec::db::{Db, Sql, uuid};
 use statscraft_openstatspec::{mysql as my, postgres};
 
-/// The server URL in `variable`, or a skip message.
-fn server(variable: &str) -> Option<String> {
-    let url = std::env::var(variable).ok();
-    if url.is_none() {
-        eprintln!("skipped: set {variable} to a throwaway server");
-    }
-    url
+fn required(variable: &str) -> String {
+    let value = std::env::var(variable).unwrap_or_else(|e| panic!("{variable}: {e}"));
+    assert!(!value.is_empty(), "{variable} is empty");
+    value
 }
 
 /// A new name for a schema or database.
@@ -96,8 +86,8 @@ const FINITE: [f64; 9] = [
 struct Postgres(String);
 
 impl Postgres {
-    fn get() -> Option<Postgres> {
-        server("STATSCRAFT_PG_URL").map(Postgres)
+    fn get() -> Postgres {
+        Postgres(required("STATSCRAFT_PG_URL"))
     }
 
     fn url(&self, schema: &str) -> String {
@@ -134,31 +124,25 @@ impl Backend for Postgres {
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_round_trips_every_fixture() {
-    if let Some(pg) = Postgres::get() {
-        round_trip_fixtures(&pg);
-    }
+    round_trip_fixtures(&Postgres::get());
 }
 
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_sav_zsav_1_0() {
-    if let Some(pg) = Postgres::get() {
-        with_spec(|dir| sav_conformance(&pg, dir));
-    }
+    with_spec(|dir| sav_conformance(&Postgres::get(), dir));
 }
 
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_in_place_bindings() {
-    if let Some(pg) = Postgres::get() {
-        with_spec(|dir| in_place_conformance(&pg, dir));
-    }
+    with_spec(|dir| in_place_conformance(&Postgres::get(), dir));
 }
 
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_keeps_every_binary64_value_bit_for_bit() {
-    let Some(pg) = Postgres::get() else { return };
+    let pg = Postgres::get();
     let mut db = pg.fresh();
     let mut values = FINITE.to_vec();
     // infinities and NaN, with a payload and with the sign bit set
@@ -175,7 +159,7 @@ fn postgres_keeps_every_binary64_value_bit_for_bit() {
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_preflight_refuses_what_the_server_cannot_hold() {
-    let Some(pg) = Postgres::get() else { return };
+    let pg = Postgres::get();
     let mut db = pg.fresh();
     let tables = db.objects().unwrap().len();
     // 1,019 non-NULL doubles need at least 32 + 8152 = 8184 bytes, over the 8160 of a tuple
@@ -221,7 +205,7 @@ fn postgres_preflight_refuses_what_the_server_cannot_hold() {
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL"]
 fn postgres_refuses_a_foreign_schema_untouched() {
-    let Some(pg) = Postgres::get() else { return };
+    let pg = Postgres::get();
     let schema = fresh_name();
     let mut db = pg.fresh();
     db.batch(&format!("CREATE SCHEMA {schema}")).unwrap();
@@ -243,10 +227,6 @@ fn postgres_refuses_a_foreign_schema_untouched() {
 struct MySql(String);
 
 impl MySql {
-    fn get(variable: &str) -> Option<MySql> {
-        server(variable).map(MySql)
-    }
-
     /// The URL with its database replaced by a new, empty one.
     fn new_database(&self) -> String {
         let name = fresh_name();
@@ -275,11 +255,8 @@ impl Backend for MySql {
 const MYSQL: &str = "STATSCRAFT_MYSQL_URL";
 const MARIADB: &str = "STATSCRAFT_MARIADB_URL";
 
-fn mysql_family() -> Vec<MySql> {
-    [MYSQL, MARIADB]
-        .iter()
-        .filter_map(|v| MySql::get(v))
-        .collect()
+fn mysql_family() -> [MySql; 2] {
+    [MYSQL, MARIADB].map(|key| MySql(required(key)))
 }
 
 #[test]
@@ -417,10 +394,8 @@ fn mysql_refuses_foreign_databases_other_products_and_other_versions() {
         );
     }
     for other in ["STATSCRAFT_MARIADB10_URL", "STATSCRAFT_DOLT_URL"] {
-        if let Ok(url) = std::env::var(other) {
-            let e = my::open(&url, None, true).err().unwrap();
-            assert_eq!(e.code, "server_unsupported", "{other}: {e}");
-        }
+        let e = my::open(&required(other), None, true).err().unwrap();
+        assert_eq!(e.code, "server_unsupported", "{other}: {e}");
     }
 }
 
@@ -432,8 +407,8 @@ struct Dolt(String);
 
 const DOLT: [&str; 2] = ["STATSCRAFT_DOLT_URL", "STATSCRAFT_DOLT2_URL"];
 
-fn dolts() -> Vec<Dolt> {
-    DOLT.iter().filter_map(|v| server(v).map(Dolt)).collect()
+fn dolts() -> [Dolt; 2] {
+    DOLT.map(|key| Dolt(required(key)))
 }
 
 impl Dolt {
@@ -488,7 +463,7 @@ fn dolt_state(db: &mut dyn Db) -> serde_json::Value {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_round_trips_every_fixture() {
     for server in dolts() {
         round_trip_fixtures(&server);
@@ -496,7 +471,7 @@ fn dolt_round_trips_every_fixture() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_sav_zsav_1_0() {
     for server in dolts() {
         with_spec(|dir| sav_conformance(&server, dir));
@@ -504,7 +479,7 @@ fn dolt_sav_zsav_1_0() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_in_place_bindings() {
     for server in dolts() {
         with_spec(|dir| in_place_conformance(&server, dir));
@@ -512,7 +487,7 @@ fn dolt_in_place_bindings() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_keeps_finite_values_and_refuses_negative_zero_and_the_others() {
     for server in dolts() {
         let mut db = server.fresh();
@@ -537,7 +512,7 @@ fn dolt_keeps_finite_values_and_refuses_negative_zero_and_the_others() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_preflight_matches_the_measured_boundaries() {
     for server in dolts() {
         let mut db = server.fresh();
@@ -570,7 +545,7 @@ fn dolt_preflight_matches_the_measured_boundaries() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_import_never_commits_and_export_writes_nothing() {
     for server in dolts() {
         let mut db = server.fresh();
@@ -609,7 +584,7 @@ fn dolt_import_never_commits_and_export_writes_nothing() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_apply_needs_the_controlled_context() {
     for server in dolts() {
         let mut db = server.fresh();
@@ -640,7 +615,7 @@ fn dolt_apply_needs_the_controlled_context() {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_DOLT_URL"]
+#[ignore = "needs STATSCRAFT_DOLT_URL and STATSCRAFT_DOLT2_URL"]
 fn dolt_and_mysql_refuse_each_other() {
     for server in dolts() {
         assert_eq!(
@@ -649,10 +624,8 @@ fn dolt_and_mysql_refuse_each_other() {
         );
     }
     for other in [MYSQL, MARIADB] {
-        if let Ok(url) = std::env::var(other) {
-            let e = my::open_dolt(&url, None, false).err().unwrap();
-            assert_eq!(e.code, "server_unsupported", "{other}: {e}");
-        }
+        let e = my::open_dolt(&required(other), None, false).err().unwrap();
+        assert_eq!(e.code, "server_unsupported", "{other}: {e}");
     }
 }
 
@@ -681,10 +654,11 @@ fn many_cases() -> Dataset {
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_PG_URL, STATSCRAFT_MARIADB_URL and STATSCRAFT_DOLT_URL"]
+#[ignore = "needs the PostgreSQL, MySQL, MariaDB and Dolt servers"]
 fn many_cases_round_trip_in_batches_on_every_server() {
     let d = many_cases();
-    if let Some(pg) = Postgres::get() {
+    {
+        let pg = Postgres::get();
         // PostgreSQL text cannot hold U+0000
         let mut d = d.clone();
         let strings = (0..d.case_count())
@@ -705,10 +679,14 @@ fn many_cases_round_trip_in_batches_on_every_server() {
 
 /// STATSCRAFT_TLS_DIR holds `ca.crt`, the CA that signed the servers' certificate for the host
 /// name `localhost` only, and `wrong-ca.crt`, another CA.
-fn tls_files() -> Option<(String, String)> {
-    let dir = std::path::PathBuf::from(server("STATSCRAFT_TLS_DIR")?);
-    let file = |name: &str| dir.join(name).display().to_string();
-    Some((file("ca.crt"), file("wrong-ca.crt")))
+fn tls_files() -> (String, String) {
+    let dir = std::path::PathBuf::from(required("STATSCRAFT_TLS_DIR"));
+    let file = |name: &str| {
+        let path = dir.join(name);
+        assert!(path.is_file(), "missing certificate {}", path.display());
+        path.display().to_string()
+    };
+    (file("ca.crt"), file("wrong-ca.crt"))
 }
 
 fn with_query(url: &str, params: &str) -> String {
@@ -727,9 +705,7 @@ fn check_tls<D: Db>(
     encrypted: impl Fn(&mut D) -> bool,
     names: [&str; 6],
 ) {
-    let Some((ca, wrong)) = tls_files() else {
-        return;
-    };
+    let (ca, wrong) = tls_files();
     let [mode, ca_file, require, verify_ca, verify_full, prefer] = names;
     let local = url.replace("@127.0.0.1:", "@localhost:");
     let ip = url.to_string();
@@ -781,7 +757,7 @@ fn check_tls<D: Db>(
 #[test]
 #[ignore = "needs STATSCRAFT_PG_URL and STATSCRAFT_TLS_DIR"]
 fn postgres_tls_verifies_the_certificate_chain_and_host_name() {
-    let Some(pg) = Postgres::get() else { return };
+    let pg = Postgres::get();
     let schema = fresh_name();
     check_tls(
         &pg.url(&schema),
@@ -800,16 +776,15 @@ fn postgres_tls_verifies_the_certificate_chain_and_host_name() {
         ],
     );
     // a dataset round trip over TLS
-    if let Some((ca, _)) = tls_files() {
-        let url = pg.url(&schema).replace("@127.0.0.1:", "@localhost:");
-        let url = format!("{url}&sslmode=verify-full&sslrootcert={ca}");
-        let mut db = postgres::open(&url, None, false).unwrap();
-        assert_values_round_trip(&mut db, &numbers(&FINITE), "tls");
-    }
+    let (ca, _) = tls_files();
+    let url = pg.url(&schema).replace("@127.0.0.1:", "@localhost:");
+    let url = format!("{url}&sslmode=verify-full&sslrootcert={ca}");
+    let mut db = postgres::open(&url, None, false).unwrap();
+    assert_values_round_trip(&mut db, &numbers(&FINITE), "tls");
 }
 
 #[test]
-#[ignore = "needs STATSCRAFT_MARIADB_URL, STATSCRAFT_DOLT_URL and STATSCRAFT_TLS_DIR"]
+#[ignore = "needs the MySQL, MariaDB and Dolt servers and STATSCRAFT_TLS_DIR"]
 fn mysql_family_tls_verifies_the_certificate_chain_and_host_name() {
     let names = [
         "ssl-mode",
@@ -828,12 +803,11 @@ fn mysql_family_tls_verifies_the_certificate_chain_and_host_name() {
     for server in mysql_family() {
         let url = server.new_database();
         check_tls(&url, |u| my::open(u, None, true), cipher, names);
-        if let Some((ca, _)) = tls_files() {
-            let url = url.replace("@127.0.0.1:", "@localhost:");
-            let url = format!("{url}?ssl-mode=VERIFY_IDENTITY&ssl-ca={ca}");
-            let mut db = my::open(&url, None, false).unwrap();
-            assert_values_round_trip(&mut db, &numbers(&[1.5, 5e-324]), "tls");
-        }
+        let (ca, _) = tls_files();
+        let url = url.replace("@127.0.0.1:", "@localhost:");
+        let url = format!("{url}?ssl-mode=VERIFY_IDENTITY&ssl-ca={ca}");
+        let mut db = my::open(&url, None, false).unwrap();
+        assert_values_round_trip(&mut db, &numbers(&[1.5, 5e-324]), "tls");
     }
     for server in dolts() {
         let url = server.new_database();
