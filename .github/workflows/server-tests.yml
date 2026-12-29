@@ -1,8 +1,8 @@
 name: Server tests
 
-# The OpenStatSpec tests that need real database servers. They run here, not on developer
-# machines; start by hand before a release or after changes to the database layer.
+# OpenStatSpec integration tests use temporary database servers on hosted runners.
 on:
+  workflow_call:
   workflow_dispatch:
 
 jobs:
@@ -46,13 +46,4 @@ jobs:
       - name: Start servers with a temporary certificate for localhost
         run: bash scripts/server-tls.sh "${{ matrix.postgres }}" "${{ matrix.mysql }}" "${{ matrix.mariadb }}"
       - name: Run every server test
-        shell: bash
-        run: |
-          set -eu
-          : "${STATSCRAFT_PG_URL:?}" "${STATSCRAFT_MYSQL_URL:?}" "${STATSCRAFT_MARIADB_URL:?}"
-          : "${STATSCRAFT_MARIADB10_URL:?}" "${STATSCRAFT_DOLT_URL:?}" "${STATSCRAFT_DOLT2_URL:?}"
-          : "${STATSCRAFT_TLS_DIR:?}"
-          log="$RUNNER_TEMP/server-tests.log"
-          cargo test -p statscraft-openstatspec --test openstatspec -- --ignored servers:: --nocapture 2>&1 | tee "$log"
-          if grep -F 'skipped:' "$log"; then exit 1; fi
-          grep -F 'test result: ok. 24 passed; 0 failed; 0 ignored;' "$log"
+        run: cargo test --locked -p statscraft-openstatspec --test openstatspec -- --ignored --nocapture

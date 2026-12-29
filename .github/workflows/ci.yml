@@ -42,3 +42,24 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+
+  comparisons-and-stress:
+    needs: terms
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the reference program
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pspp
+          pspp --version
+      - name: Run comparisons, stress tests and the workbook timing check
+        env:
+          STATSCRAFT_PSPP: /usr/bin/pspp
+        run: |
+          cargo test --locked --release -p statscraft-engine -p statscraft-export \
+            --test reference --test engine --test export -- --ignored --test-threads=1 --nocapture
+
+  databases:
+    needs: terms
+    uses: ./.github/workflows/server-tests.yml
