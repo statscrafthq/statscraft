@@ -6,13 +6,16 @@ fn choose_line(coords: &[Vec<f64>], sample: &[(usize, usize)]) -> Option<(usize,
     // At most MAX_EXTRA disjoint pairs can contain an extra site. Two
     // qualifying lines in a full sample would share at least two sites.
     if sample.len() == 2 * (MAX_EXTRA + 1) {
-        return sample.chunks_exact(2).find_map(|pair| {
-            let (a, b) = (pair[0].0, pair[1].0);
-            let outside = sample
-                .iter()
-                .filter(|&&(j, _)| !on_line(coords, &[a, b, j]));
-            (outside.take(MAX_EXTRA + 1).count() <= MAX_EXTRA).then_some((a, b))
-        });
+        return sample
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .find_map(|&[(a, _), (b, _)]| {
+                let outside = sample
+                    .iter()
+                    .filter(|&&(j, _)| !on_line(coords, &[a, b, j]));
+                (outside.take(MAX_EXTRA + 1).count() <= MAX_EXTRA).then_some((a, b))
+            });
     }
 
     // With fewer sites several lines can qualify. Prefer more distinct
