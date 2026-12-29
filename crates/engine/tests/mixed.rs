@@ -4222,6 +4222,25 @@ fn ar1_arma11_cs_and_csr_fit_a_repeated_subject_over_2000_cases() {
     }
 }
 
+#[test]
+#[rustfmt::skip]
+fn arma11_with_one_long_and_five_short_series() {
+    let data = LONG_SERIES.replace("15 + 2385", "64 + 2336");
+    let (_, tables) = run(&format!(
+        "{data}MIXED y WITH x /FIXED=x /REPEATED=t | SUBJECT(s) COVTYPE(ARMA11) /PRINT=SOLUTION TESTCOV."
+    ));
+    // Independent dense REML fit on the observed wave indices.
+    let cov = "Estimates of Covariance Parameters";
+    let fixed = "Estimates of Fixed Effects";
+    agree(&tables, "ARMA11 mixed lengths", &[
+        ("Information Criteria", "-2 Restricted Log Likelihood", "Value", 6099.88415134),
+        (cov, "Repeated Measures / ARMA11 rho", "Estimate", 0.772646875),
+        (cov, "Repeated Measures / ARMA11 gamma", "Estimate", 0.24974956),
+        (fixed, "x", "Estimate", 0.406608668113),
+        (fixed, "x", "Std. Error", 0.005638696127),
+    ]);
+}
+
 /// AR1 on the long subject beside a RANDOM factor without SUBJECT that links every case: the
 /// factor goes to the low-rank part and the subject's block stays a structure.
 #[test]

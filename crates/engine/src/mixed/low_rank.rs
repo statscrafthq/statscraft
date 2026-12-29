@@ -162,11 +162,16 @@ fn inverse_logdet(a: &Matrix) -> Option<(Matrix, f64)> {
 }
 
 impl Model {
-    pub(super) fn prefer_kron(&self, first: usize, rows: usize) -> bool {
-        if !self.long_kron {
+    pub(super) fn prefer_structured(&self, first: usize, rows: usize) -> bool {
+        if !self.has_long_subject {
             return false;
         }
         let block = self.residual_block(first);
+        // The ARMA11 factor adds five words per observation to the order, gaps
+        // and weights. Allow the same 32 words per row as in the other sweeps.
+        if block.covtype == CovType::Arma11 {
+            return rows > 32;
+        }
         let n = rows as f64;
         let k = block.count as f64;
         // Group width bounds the active AR state and sizes the CS sweep. Across
@@ -335,13 +340,14 @@ impl Model {
         for places in blocks {
             // A retained RANDOM can make V positive definite even when R is not.
             let required = places.len() > LARGEST_GROUP && self.repeated.is_some();
-            let long =
-                if required || residual_only && self.prefer_kron(cases[places[0]], places.len()) {
-                    let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
-                    Long::new(self, th, &members)
-                } else {
-                    None
-                };
+            let long = if required
+                || residual_only && self.prefer_structured(cases[places[0]], places.len())
+            {
+                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
+                Long::new(self, th, &members)
+            } else {
+                None
+            };
             let inv = if let Some(long) = long {
                 // A random effect can distinguish observations at one position.
                 // Undo the temporary diagonal on each extra observation with a
@@ -753,15 +759,14 @@ mod tests {
 
     fn pair(kind: CovType, first: usize, second: usize, linked: bool) -> Model {
         let n = first + second;
-        let mut blocks = vec![
-            Block::new(kind, first, vec![], 0, first),
-            Block::new(kind, 2 * second, vec![], 2, second),
-        ];
+        let a = Block::new(kind, first, vec![], 0, first);
+        let b = Block::new(kind, 2 * second, vec![], a.count, second);
+        let mut blocks = vec![a, b];
         if linked {
             blocks.push(Block::new(CovType::Id, 1, vec![], 6, 1));
         }
         let group: Vec<_> = (0..n).map(|i| usize::from(i >= first)).collect();
-        // One outcome per wave in the second group, with gaps in each outcome.
+        // Interleave the two halves of the second group's levels.
         let levels = (0..first)
             .chain((0..second).map(|i| i + i % 2 * second))
             .collect();
@@ -783,7 +788,7 @@ mod tests {
             subject: vec![vec![0; n]; usize::from(linked)],
             random_category: vec![None; usize::from(linked)],
             repeated: Some((group.clone(), levels)),
-            long_kron: first.max(second) > LARGEST_GROUP,
+            has_long_subject: first.max(second) > LARGEST_GROUP,
             coords: vec![],
             spatial_lines: HashMap::new(),
             g: (0..n).map(|i| 0.75 + (i % 5) as f64 * 0.25).collect(),
@@ -841,7 +846,7 @@ mod tests {
     fn residual_projection_reuses_the_fitted_spatial_block() {
         let n = LARGEST_GROUP + 1;
         let mut m = pair(CovType::SpExp, n, 4, true);
-        m.long_kron = false;
+        m.has_long_subject = false;
         m.blocks[2] = Block::new(CovType::Id, 1, vec![], 4, 1);
         m.parameter_units.truncate(5);
         m.coords = (0..n + 4).map(|i| vec![i as f64, 0.0]).collect();
@@ -867,10 +872,14 @@ mod tests {
 
     #[test]
     fn mixed_size_residual_dispatch() {
-        for kind in [CovType::UnAr1, CovType::UnCs] {
+        for kind in [CovType::UnAr1, CovType::UnCs, CovType::Arma11] {
             for linked in [false, true] {
                 let m = pair(kind, 2001, 96, linked);
-                let th = [1.0, 0.1, 1.0, 0.1, 1.1, -0.008, 0.3];
+                let th = if kind == CovType::Arma11 {
+                    [1.0, 0.5, 0.2, 1.2, -0.6, -0.25, 0.3]
+                } else {
+                    [1.0, 0.1, 1.0, 0.1, 1.1, -0.008, 0.3]
+                };
                 let e = m
                     .evaluate(&th[..m.parameter_units.len()], Depth::Objective)
                     .unwrap();
@@ -897,20 +906,27 @@ mod tests {
     #[test]
     fn short_weighted_subject_matches_dense_profiles_and_traces() {
         let close = |x: f64, y: f64| assert!((x - y).abs() <= 2e-9 * (1.0 + y.abs()), "{x} vs {y}");
-        for kind in [CovType::UnAr1, CovType::UnCs] {
+        for kind in [CovType::UnAr1, CovType::UnCs, CovType::Arma11] {
             let mut m = pair(kind, 9, 64, false);
-            for rho in [-0.008, 0.0] {
+            let parameters = if kind == CovType::Arma11 {
+                [
+                    [1.0, 0.5, 0.2, 1.2, -0.6, -0.25],
+                    [1.0, 0.5, 0.2, 1.2, 0.0, 0.25],
+                ]
+            } else {
                 // U is indefinite, but no wave observes both outcomes.
-                let th = [1.0, 0.1, 1.0, 1.2, 1.0, rho];
+                [-0.008, 0.0].map(|rho| [1.0, 0.1, 1.0, 1.2, 1.0, rho])
+            };
+            for th in parameters {
                 for ml in [false, true] {
                     m.ml = ml;
                     for _ in 0..2 {
                         let depth = Depth::Hessian { expected: false };
-                        m.long_kron = false;
+                        m.has_long_subject = false;
                         let dense = m.evaluate(&th, depth).unwrap();
                         assert!(dense.vi.iter().all(|v| matches!(v, Inverse::Dense(_))));
                         // Enable the mixed-size path without a large reference matrix.
-                        m.long_kron = true;
+                        m.has_long_subject = true;
                         let fast = m.evaluate(&th, depth).unwrap();
                         assert!(matches!(fast.vi[0], Inverse::Dense(_)));
                         let Inverse::LowRank(lr) = &fast.vi[1] else {
@@ -951,18 +967,22 @@ mod tests {
 
     #[test]
     fn shared_random_slope_matches_the_dense_short_part() {
-        for kind in [CovType::UnAr1, CovType::UnCs] {
+        for kind in [CovType::UnAr1, CovType::UnCs, CovType::Arma11] {
             let mut m = pair(kind, 2001, 64, true);
             for (i, row) in m.nz[0].iter_mut().enumerate() {
                 row[0].1 = (i % 7 + 1) as f64 / 8.0;
             }
             for (ml, rho) in [(true, -0.008), (false, 0.0)] {
                 m.ml = ml;
-                let th = [1.0, 0.1, 1.0, 1.2, 1.0, rho, 0.3];
+                let th = if kind == CovType::Arma11 {
+                    [1.0, 0.5, 0.2, 1.2, -0.6, -0.25, 0.3]
+                } else {
+                    [1.0, 0.1, 1.0, 1.2, 1.0, rho, 0.3]
+                };
                 let depth = Depth::Hessian { expected: false };
-                m.long_kron = false;
+                m.has_long_subject = false;
                 let dense = m.evaluate(&th, depth).unwrap();
-                m.long_kron = true;
+                m.has_long_subject = true;
                 let fast = m.evaluate(&th, depth).unwrap();
                 assert!((fast.f - dense.f).abs() < 1e-8);
                 for s in 0..th.len() {
@@ -1006,6 +1026,25 @@ mod tests {
     }
 
     #[test]
+    fn short_arma_with_a_retained_intercept_checks_the_joint_covariance() {
+        let n = 96;
+        let mut m = pair(CovType::Arma11, 2001, n, true);
+        m.groups = vec![(0..2001).collect(), (2001..2001 + n).collect()];
+        m.subject[0][2001..].fill(1);
+        m.g.fill(1.0);
+        let th = [1.0, 0.5, 0.2, 1.0, 1.0_f64.next_down(), -0.25, 1.0];
+        let cases = &m.groups[1];
+        assert!(m.prefer_structured(2001, n));
+        assert!(Long::new(&m, &th, cases).is_none());
+        let e = m.evaluate(&th, Depth::Objective).unwrap();
+        assert!(matches!(e.vi[1], Inverse::Dense(_)));
+        // At rho = 1 the joint covariance is 1.25 I + 0.75 J.
+        for x in e.vi[1].solve(&vec![1.0; n]) {
+            assert!((x - 1.0 / (1.25 + 0.75 * n as f64)).abs() < 1e-12);
+        }
+    }
+
+    #[test]
     fn short_observed_pivot_can_retry_dense_cholesky() {
         // The determinant of the first three outcomes is 1.14e-16.
         // Rounded Schur entries can leave a negative final pivot.
@@ -1017,7 +1056,7 @@ mod tests {
             m.repeated.as_mut().unwrap().1[2001..]
                 .copy_from_slice(&[0, 94, 188].into_iter().chain(1..94).collect::<Vec<_>>());
             let cases = &m.groups[1];
-            assert!(m.prefer_kron(2001, cases.len()));
+            assert!(m.prefer_structured(2001, cases.len()));
             assert!(Long::new(&m, &th, cases).is_none());
             let lr = m.low_rank(&th, cases).unwrap();
             assert!(matches!(lr.parts[0].inv, Solver::Dense(_)));
@@ -1033,7 +1072,7 @@ mod tests {
             th[0] = 1.0;
             th[2] = 1.0;
             th[4] = 1.0;
-            assert!(!m.prefer_kron(2001, 64));
+            assert!(!m.prefer_structured(2001, 64));
             let e = m.evaluate(&th, Depth::Objective).unwrap();
             assert!(matches!(e.vi[1], Inverse::Dense(_)));
         }

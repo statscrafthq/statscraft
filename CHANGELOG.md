@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## Unreleased
+
+MIXED and GENLINMIXED fit ARMA11 models faster when one subject has more than 2000 measurements and others have shorter series.
+
 ## 0.76.3 (2026-12-29)
 
 MIXED and GENLINMIXED now keep long ARMA11 series accurate when the autoregressive parameter is close to either -1 or 1. Long AR1 series also retain small prediction errors at these extremes.

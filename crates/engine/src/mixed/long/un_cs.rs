@@ -928,7 +928,8 @@ mod tests {
             nz: vec![(0..n).map(|i| vec![(0, (i % 7) as f64 / 4.0)]).collect()],
             subject: vec![vec![0; n]],
             random_category: vec![None],
-            long_kron: group.iter().filter(|&&g| g == 1).count() > crate::mixed::LARGEST_GROUP,
+            has_long_subject: group.iter().filter(|&&g| g == 1).count()
+                > crate::mixed::LARGEST_GROUP,
             repeated: Some((group, levels)),
             coords: vec![],
             spatial_lines: Default::default(),

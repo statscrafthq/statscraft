@@ -944,8 +944,8 @@ struct Model {
     random_category: Vec<Option<usize>>,
     /// REPEATED: the subject (within its GROUPING level) and the level of every case.
     repeated: Option<(Vec<usize>, Vec<usize>)>,
-    /// At least one observed UN_AR1 or UN_CS subject exceeds the dense size.
-    long_kron: bool,
+    /// A subject exceeds the dense size and shorter blocks can use the same solver.
+    has_long_subject: bool,
     /// The SPCOORDS values of every case for a spatial residual structure, else empty.
     coords: Vec<Vec<f64>>,
     /// Indexed by the first case. Both grouping passes retain the order within a subject.
@@ -1517,7 +1517,7 @@ impl Model {
         let mut us = Vec::with_capacity(self.groups.len());
         for cases in &self.groups {
             let (vi, ld) = if cases.len() > LARGEST_GROUP
-                || self.nz.is_empty() && self.prefer_kron(cases[0], cases.len())
+                || self.nz.is_empty() && self.prefer_structured(cases[0], cases.len())
             {
                 let lr = self.low_rank(th, cases)?;
                 let ld = lr.logdet;
@@ -3937,7 +3937,7 @@ impl Engine {
         };
         // the residual block comes first; its size is known once REPEATED is read
         let mut warnings = Vec::new();
-        let mut long_kron = false;
+        let mut has_long_subject = false;
         let mut spatial_lines = HashMap::new();
         let repeated = match &command.repeated {
             Some(rep) => {
@@ -3952,8 +3952,10 @@ impl Engine {
                 let both: Vec<&Vec<Option<Key>>> =
                     subject_cols.iter().chain(&grouping_cols).copied().collect();
                 let (subj, subjects) = index_by(&rows, &both);
-                long_kron = matches!(rep.covtype, CovType::UnAr1 | CovType::UnCs)
-                    && subjects.iter().any(|rows| rows.len() > LARGEST_GROUP);
+                has_long_subject = matches!(
+                    rep.covtype,
+                    CovType::UnAr1 | CovType::UnCs | CovType::Arma11
+                ) && subjects.iter().any(|rows| rows.len() > LARGEST_GROUP);
                 // a Kronecker structure: the KRONECKER levels index its first factor and the
                 // repeated variables not in that list its second, level l1 * (second levels) + l2
                 let kronecker = rep.covtype.is_kronecker();
@@ -4408,7 +4410,7 @@ impl Engine {
             nz,
             subject,
             random_category,
-            long_kron,
+            has_long_subject,
             repeated: repeated
                 .as_ref()
                 .map(|(subj, level, ..)| (subj.clone(), level.clone())),
