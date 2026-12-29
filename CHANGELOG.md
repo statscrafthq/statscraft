@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.0 (2026-12-29)
+
+MIXED and GENLINMIXED now allow up to 32 distinct positions off a straight line in subjects with more than 2000 measurements for SP_EXPONENTIAL and SP_POWER. Predictions also retain small contributions from points very close to the line.
+
 ## 0.75.0 (2026-12-28)
 
 MIXED and GENLINMIXED now fit SP_EXPONENTIAL and SP_POWER with up to four distinct positions off a straight line per subject, even with more than 2000 measurements. The fit uses the actual distances between positions and allows repeated measurements at the same position.
