@@ -35,6 +35,13 @@ The updaters compare the release tag `vX.Y.Z` with their own version, so every r
 
 ## Development
 
+The tests need the OpenStatSpec manifests. From the repository root, check out the pinned version once before testing.
+
+```sh
+git clone https://github.com/OpenStatSpec/specification.git ../openStatSpec/specification
+git -C ../openStatSpec/specification checkout --detach "$(cat crates/openstatspec/spec-commit)"
+```
+
 ```
 cargo test
 ```
@@ -58,4 +65,4 @@ The command pages in `docs/commands/` are generated from the command table in `c
 UPDATE_DOCS=1 cargo test -p statscraft-syntax --test command_docs
 ```
 
-The OpenStatSpec conformance tests (`crates/openstatspec/tests/conformance.rs` and the database runners) read the published manifests from a local checkout of the specification: the folder in `OPENSTATSPEC_DIR`, or `openStatSpec/specification` next to any parent folder of the repository. Without it the test is skipped, except in CI, where it fails. CI checks out the specification at the commit in `crates/openstatspec/spec-commit`; to move to a new spec tag, change that line to the tag's commit and `SPECIFICATION_RELEASE` in `crates/openstatspec/src/db.rs` to the tag's name, which the capability declaration (`statscraft db capabilities`) reports.
+If you already have the specification elsewhere, set `OPENSTATSPEC_DIR` to that checkout. The conformance tests fail if they cannot find the manifests. CI checks out the commit in `crates/openstatspec/spec-commit`. To move to a new spec tag, change that line to the tag's commit and `SPECIFICATION_RELEASE` in `crates/openstatspec/src/db.rs` to the tag's name, which the capability declaration (`statscraft db capabilities`) reports.

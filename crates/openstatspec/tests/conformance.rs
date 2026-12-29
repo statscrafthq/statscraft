@@ -1,8 +1,7 @@
 //! Runs the published OpenStatSpec conformance manifests and the manifests of Conformance
 //! Supplement 0.6, read in place from a local checkout of the specification. Nothing from it is
 //! copied into this repository. The folder is found through OPENSTATSPEC_DIR or as
-//! `openStatSpec/specification` beside an ancestor of this crate; without it the tests skip
-//! with a message (CI checks it out and fails instead).
+//! `openStatSpec/specification` beside an ancestor of this crate.
 
 use crate::common;
 

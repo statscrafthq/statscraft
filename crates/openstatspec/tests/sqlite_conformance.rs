@@ -1,6 +1,5 @@
 //! The published cases on SQLite: the round trip of every fixture, the .sav/.zsav profile manifest
-//! and the in-place binding manifests (see `common::runner`). Without a specification
-//! checkout the manifest tests skip with a message.
+//! and the in-place binding manifests (see `common::runner`).
 
 use crate::common;
 
