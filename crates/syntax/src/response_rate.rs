@@ -44,6 +44,10 @@ fn between(p: &mut Parser, what: &str, low: f64, high: f64) -> PResult<f64> {
     let start = p.pos;
     match p.number() {
         Some(n) if n > low && n < high => Ok(n),
+        Some(n) if high.is_infinite() => Err(SyntaxError::new(
+            p.span_from(start),
+            format!("{what} must be above {low}, got {n}"),
+        )),
         Some(n) => Err(SyntaxError::new(
             p.span_from(start),
             format!("{what} must be above {low} and below {high}, got {n}"),
@@ -75,10 +79,12 @@ fn min_rate(p: &mut Parser) -> PResult<Option<f64>> {
     let revenue = between(p, "the second FORMULA value", 0.0, f64::INFINITY)?;
     let rate = cost / revenue * 100.0;
     if rate >= 100.0 {
-        return Err(SyntaxError::new(
-            p.span_from(start),
-            format!("FORMULA gives a minimum rate of {rate}%, which must be below 100"),
-        ));
+        let message = if rate.is_finite() {
+            format!("FORMULA gives a minimum rate of {rate}%, which must be below 100")
+        } else {
+            "The minimum rate from FORMULA must be below 100%".to_string()
+        };
+        return Err(SyntaxError::new(p.span_from(start), message));
     }
     Ok(Some(rate))
 }
@@ -220,6 +226,22 @@ mod tests {
                      /MINRATE RATE=NONE /MAXCOUNT COUNT=ALL.",
         );
         assert_eq!((r.min_rate, r.max_count), (None, None));
+    }
+
+    #[test]
+    fn formula_errors_only_show_finite_numbers() {
+        let base = "RESPONSE RATE /VARIABLES NUMERATOR=b DENOMINATOR=m GROUP=z /MINRATE FORMULA";
+        for (values, expected) in [
+            ("0, 2", "first FORMULA value must be above 0"),
+            ("0.5, -0", "second FORMULA value must be above 0"),
+            ("1e300, 1e-300", "below 100"),
+        ] {
+            let message = err(&format!("{base}={values}."));
+            assert!(
+                message.contains(expected) && !message.contains("inf"),
+                "{message}"
+            );
+        }
     }
 
     #[test]
