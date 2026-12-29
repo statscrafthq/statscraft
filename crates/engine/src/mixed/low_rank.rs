@@ -838,6 +838,34 @@ mod tests {
     }
 
     #[test]
+    fn residual_projection_reuses_the_fitted_spatial_block() {
+        let n = LARGEST_GROUP + 1;
+        let mut m = pair(CovType::SpExp, n, 4, true);
+        m.long_kron = false;
+        m.blocks[2] = Block::new(CovType::Id, 1, vec![], 4, 1);
+        m.parameter_units.truncate(5);
+        m.coords = (0..n + 4).map(|i| vec![i as f64, 0.0]).collect();
+        m.coords[19][1] = 0.5;
+        let cases = &m.groups[0];
+        let layout = crate::mixed::long::layout(&m.coords, &cases[..n]).unwrap();
+        m.spatial_lines.insert(0, layout);
+        let th = [1.2, 2.5, 0.8, 1.5, 0.4];
+        let fit = m.evaluate(&th, Depth::Objective).unwrap();
+        let vi = &fit.vi[0];
+        let data = vi.spatial().unwrap();
+        let q = vi.solve(&data.y);
+        let random = th[4] * data.x.iter().zip(&q).map(|(x, q)| x[0] * q).sum::<f64>();
+
+        // Only a new factorization would need the long subject's layout again.
+        m.spatial_lines.clear();
+        let residual = m.residual_times(&th, cases, vi, &q);
+        assert_eq!(residual.len(), cases.len());
+        for (r, y) in residual.iter().zip(&m.y) {
+            assert!((r + random - y).abs() < 1e-10);
+        }
+    }
+
+    #[test]
     fn mixed_size_residual_dispatch() {
         for kind in [CovType::UnAr1, CovType::UnCs] {
             for linked in [false, true] {

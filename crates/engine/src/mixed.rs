@@ -1155,6 +1155,17 @@ fn add_to(acc: &mut Matrix, m: &Matrix) {
     }
 }
 
+fn geometric_mean(a: f64, b: f64) -> f64 {
+    let product = a * b;
+    if product.is_normal() {
+        product.sqrt()
+    } else if a == b && a > 0.0 {
+        a
+    } else {
+        a.sqrt() * b.sqrt()
+    }
+}
+
 impl Model {
     /// The copies of row i.
     fn copies(&self, i: usize) -> f64 {
@@ -1181,7 +1192,8 @@ impl Model {
             let term = match (what, other) {
                 (What::Value, _) => r0.ln(),
                 (w, Some(o)) => {
-                    self.residual_entry(th, i, i, w) * self.residual_entry(th, i, i, o) / (r0 * r0)
+                    (self.residual_entry(th, i, i, w) / r0)
+                        * (self.residual_entry(th, i, i, o) / r0)
                 }
                 (w, None) => self.residual_entry(th, i, i, w) / r0,
             };
@@ -1332,8 +1344,7 @@ impl Model {
                 }
             }
         };
-        if self.long_kron
-            && let Inverse::LowRank(lr) = vi
+        if let Inverse::LowRank(lr) = vi
             && let Some(parts) = lr.residual_parts()
         {
             for (places, block) in parts {
@@ -1351,16 +1362,7 @@ impl Model {
             linked.entry(key(i)).or_default().push(a);
         }
         for places in linked.values() {
-            if places.len() > LARGEST_GROUP
-                && self.repeated.is_some()
-                && long::structured(self.residual_block(cases[places[0]]).covtype)
-            {
-                let members: Vec<usize> = places.iter().map(|&a| cases[a]).collect();
-                let block = long::Long::new(self, th, &members).expect("fitted residual block");
-                apply(places, Some(&block));
-            } else {
-                apply(places, None);
-            }
+            apply(places, None);
         }
         out
     }
@@ -1400,7 +1402,7 @@ impl Model {
             } else {
                 residual.value(th, i, j, what)
             };
-            v / (self.g[a] * self.g[c]).sqrt()
+            v / geometric_mean(self.g[a], self.g[c])
         })
     }
 
@@ -5126,7 +5128,9 @@ impl Engine {
                 "Correlation Matrix for Estimates of Fixed Effects",
                 &names,
                 &|i, j| match (at(i), at(j)) {
-                    (Some(a), Some(b)) => Cell::Number(cov[a][b] / (cov[a][a] * cov[b][b]).sqrt()),
+                    (Some(a), Some(b)) => {
+                        Cell::Number(cov[a][b] / geometric_mean(cov[a][a], cov[b][b]))
+                    }
                     _ => Cell::Empty,
                 },
                 caption.clone(),

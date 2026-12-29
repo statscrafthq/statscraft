@@ -407,6 +407,81 @@ fn estimates(tables: &[Table], want: &[(&str, f64, f64)]) {
 }
 
 #[test]
+fn extreme_regression_weights_preserve_repeated_and_replicated_estimates() {
+    let cov = "Estimates of Covariance Parameters";
+    let corb = "Correlation Matrix for Estimates of Fixed Effects";
+    for w in ["1", "1E200", "1E-200", "1E-160"] {
+        let data = format!(
+            "DATA LIST FREE /id wave raw.
+             BEGIN DATA
+             1 1 1  1 2 2  2 1 -1  2 2 -2  3 1 -2  3 2 1  4 1 2  4 2 -1
+             END DATA.
+             COMPUTE w={w}.
+             COMPUTE y=raw/SQRT(w).
+             VARIABLE LEVEL y w (SCALE)."
+        );
+        // Scaled pair sums and differences have REML variances 10/3 and 10/4.
+        let (engine, tables) = run_engine(&format!(
+            "{data}
+             GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave COVARIANCE_TYPE=AR1
+             /FIELDS TARGET=y ANALYSIS_WEIGHT=w /FIXED USE_INTERCEPT=TRUE
+             /SAVE PEARSON_RESIDUALS(err)."
+        ));
+        close(nth(&tables, cov, 0, "Estimate"), 35.0 / 12.0, "variance");
+        close(nth(&tables, cov, 1, "Estimate"), 1.0 / 7.0, "correlation");
+        for i in 0..8 {
+            let expected = saved(&engine, "raw", i) * (12.0_f64 / 35.0).sqrt();
+            close(saved(&engine, "err", i), expected, "Pearson");
+        }
+
+        let tables = run(&format!(
+            "{data}
+             COMPUTE copies=2.
+             WEIGHT BY copies.
+             MIXED y /REGWGT=w /PRINT=CORB TESTCOV."
+        ));
+        let v = 40.0 / 15.0;
+        close(nth(&tables, cov, 0, "Estimate"), v, "variance");
+        close(
+            nth(&tables, cov, 0, "Std. Error"),
+            v * (2.0_f64 / 15.0).sqrt(),
+            "SE",
+        );
+        close(nth(&tables, corb, 0, "Intercept"), 1.0, "CORB");
+    }
+}
+
+#[test]
+fn extreme_analysis_weights_preserve_long_spatial_pearson_residuals() {
+    // At unit spacing the power correlation is AR1. Profile REML over rho
+    // using the tridiagonal precision to get the intercept and variance.
+    for w in ["1E200", "1E-200"] {
+        let (engine, _) = run_engine(&format!(
+            "INPUT PROGRAM.
+             LOOP wave=1 TO 2001.
+             COMPUTE id=1.
+             COMPUTE raw=MOD(wave*19,151)-75.
+             COMPUTE w={w}.
+             COMPUTE y=raw/SQRT(w).
+             END CASE.
+             END LOOP.
+             END FILE.
+             END INPUT PROGRAM.
+             VARIABLE LEVEL y w (SCALE).
+             GENLINMIXED /DATA_STRUCTURE SUBJECTS=id REPEATED_MEASURES=wave
+             COVARIANCE_TYPE=SP_POWER SPCOORDS=wave
+             /FIELDS TARGET=y ANALYSIS_WEIGHT=w /FIXED USE_INTERCEPT=TRUE
+             /SAVE PEARSON_RESIDUALS(err)."
+        ));
+        for i in 0..2001 {
+            let expected =
+                (saved(&engine, "raw", i) + 0.12674004026566668) / 1899.9522585352042_f64.sqrt();
+            close(saved(&engine, "err", i), expected, "Pearson");
+        }
+    }
+}
+
+#[test]
 fn poisson_with_ar1_repeated_measures_and_no_random_effects() {
     let tables = run(&format!(
         "{COUNTS}GENLINMIXED /DATA_STRUCTURE SUBJECTS=person REPEATED_MEASURES=time COVARIANCE_TYPE=AR1\n\
