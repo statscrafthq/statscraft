@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## Unreleased
+
+MIXED and GENLINMIXED now check both positive and negative starting correlations for ARMA11 repeated measures. This helps models with negative correlations converge and report standard errors.
+
 ## 0.76.4 (2026-12-29)
 
 MIXED and GENLINMIXED fit ARMA11 models faster when one subject has more than 2000 measurements and other series have 33 to 2000 measurements. One-sample t tests also run faster when several variables give the same test statistic and sample size.

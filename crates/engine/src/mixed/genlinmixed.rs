@@ -428,7 +428,7 @@ pub(super) fn renamed(message: &str) -> String {
 
 /// Start values of the covariance parameters: the weighted residual variance of the fixed part
 /// alone, shared out as MIXED does.
-fn start_values(model: &Model) -> Vec<f64> {
+fn start_values(model: &Model, command: &Mixed) -> Vec<f64> {
     let blocks = || model.blocks.iter().enumerate();
     let none: Vec<f64> = blocks()
         .flat_map(|(k, b)| b.start_values(if k < model.residuals { 1.0 } else { 0.0 }))
@@ -441,11 +441,7 @@ fn start_values(model: &Model) -> Vec<f64> {
             / n.saturating_sub(model.p).max(1) as f64
     });
     let share = s2.filter(|v| v.is_finite() && *v > 0.0).unwrap_or(1.0) / model.blocks.len() as f64;
-    model
-        .blocks
-        .iter()
-        .flat_map(|b| b.start_values(share))
-        .collect()
+    model.start_values(share, command)
 }
 
 impl Glmm<'_> {
@@ -629,7 +625,7 @@ fn inner_fit(
     };
     let start = match previous {
         Some((th, _)) => th.clone(),
-        None => start_values(model),
+        None => start_values(model, command),
     };
     let (fitted, mut warnings) = fit_model(model, start, command)?;
     // a covariance parameter held at its bound would otherwise stop the loop while the fixed

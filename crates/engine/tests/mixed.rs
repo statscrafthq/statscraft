@@ -4224,6 +4224,59 @@ fn ar1_arma11_cs_and_csr_fit_a_repeated_subject_over_2000_cases() {
 
 #[test]
 #[rustfmt::skip]
+fn arma11_negative_correlations() {
+    let data = "DATA LIST FREE /s t y.
+BEGIN DATA
+1 1 2
+1 2 -1
+1 3 0
+2 1 0
+2 2 -1
+2 3 2
+3 1 -1
+3 2 0
+3 3 -1
+4 1 -1
+4 2 2
+4 3 -1";
+    // With subjects as rows of Y, ML gives Y'Y/4 and REML adds 1/27 to each entry.
+    let repeated = "/REPEATED=t | SUBJECT(s) COVTYPE(ARMA11) /PRINT=SOLUTION TESTCOV.";
+    let cov = "Estimates of Covariance Parameters";
+    for (syntax, criterion, loss, variance, rho, gamma, se) in [
+        (format!("MIXED y /METHOD=ML {repeated}"), "-2 Log Likelihood",
+            34.05452479691, 1.5, -0.5, -2.0/3.0, 1.0/6.0),
+        (format!("MIXED y {repeated}"), "-2 Restricted Log Likelihood",
+            35.66321288631, 83.0/54.0, -29.0/52.0, -52.0/83.0, 1.0/27_f64.sqrt()),
+        ("GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t COVARIANCE_TYPE=ARMA11
+          /FIELDS TARGET=y /FIXED USE_INTERCEPT=TRUE.".into(), "-2 Restricted Log Pseudo Likelihood",
+            35.66321288631, 83.0/54.0, -29.0/52.0, -52.0/83.0, 1.0/27_f64.sqrt()),
+    ] {
+        let (engine, tables) = run(&format!("{data}\nEND DATA.\n{syntax}"));
+        agree(&tables, &syntax, &[
+            ("Information Criteria", criterion, "Value", loss),
+            (cov, "Repeated Measures / ARMA11 diagonal", "Estimate", variance),
+            (cov, "Repeated Measures / ARMA11 rho", "Estimate", rho),
+            (cov, "Repeated Measures / ARMA11 gamma", "Estimate", gamma),
+            ("Estimates of Fixed Effects", "Intercept", "Std. Error", se),
+        ]);
+        assert!(engine.warnings().is_empty(), "{:?}", engine.warnings());
+    }
+    // A group with one wave has only a variance, before or after the ARMA11 block.
+    for site in [0, 1] {
+        let (_, tables) = run(&format!("{data}\n5 1 -1\n6 1 1\nEND DATA.
+            COMPUTE site=((s>4)={site}).
+            VARIABLE LEVEL site (NOMINAL).
+            GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t GROUPING=site
+             COVARIANCE_TYPE=ARMA11 /FIELDS TARGET=y /FIXED EFFECTS=site USE_INTERCEPT=TRUE."));
+        agree(&tables, "ARMA11 grouped", &[
+            (cov, &format!("Repeated Measures [site = {site}] / Variance"), "Estimate", 2.0),
+            (cov, &format!("Repeated Measures [site = {}] / ARMA11 rho", 1-site), "Estimate", -29.0/52.0),
+        ]);
+    }
+}
+
+#[test]
+#[rustfmt::skip]
 fn arma11_with_one_long_and_five_short_series() {
     let data = LONG_SERIES.replace("15 + 2385", "64 + 2336");
     let (_, tables) = run(&format!(

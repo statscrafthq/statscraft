@@ -1466,6 +1466,40 @@ impl Model {
         })
     }
 
+    fn start_values(&self, share: f64, command: &Mixed) -> Vec<f64> {
+        let mut th: Vec<_> = self
+            .blocks
+            .iter()
+            .flat_map(|b| b.start_values(share))
+            .collect();
+        let mut arma = self.blocks[..self.residuals]
+            .iter()
+            .filter(|b| b.covtype == CovType::Arma11)
+            .peekable();
+        if command.mxiter == 0 || arma.peek().is_none() {
+            return th;
+        }
+        // At gamma zero rho is unidentified. Compare both signs before taking a step.
+        let objective = |t: &[f64]| {
+            self.evaluate(t, Depth::Objective)
+                .map(|e| e.f)
+                .filter(|f| f.is_finite())
+        };
+        let mut best = objective(&th);
+        for b in arma {
+            let pair = b.start + 1..b.start + 3;
+            th[pair.clone()].fill(-0.5);
+            if let Some(f) = objective(&th)
+                && best.is_none_or(|old| f < old)
+            {
+                best = Some(f);
+            } else {
+                th[pair].fill(0.5);
+            }
+        }
+        th
+    }
+
     /// The parameters that are variances (not standard deviations) and so stay at or above 0.
     fn non_negative(&self) -> Vec<bool> {
         let mut out = vec![false; self.parameter_units.len()];
@@ -4450,16 +4484,11 @@ impl Engine {
             ));
         }
         let share = s2 / (command.random.len() + 1) as f64;
-        let start_values: Vec<f64> = model
-            .blocks
-            .iter()
-            .flat_map(|b| b.start_values(share))
-            .collect();
         // EMMEANS holds covariates at their means over the cases, not weighted by REGWGT
         d.g = vec![1.0; n];
         let (fitted, more) = match glmm {
             Some(g) => g.fit(&mut model, &d.case, command)?,
-            None => fit_model(&model, start_values, command)?,
+            None => fit_model(&model, model.start_values(share, command), command)?,
         };
         warnings.extend(more);
         let p = model.p;
