@@ -391,7 +391,11 @@ impl Model {
                 }
             };
             let block = self.residual_block(cases[places[0]]);
-            if residual_only && !required && !cols.is_empty() && block.covtype == CovType::Arma11 {
+            if residual_only
+                && (!required || q == 1)
+                && !cols.is_empty()
+                && block.covtype == CovType::Arma11
+            {
                 // In correlation units the second trace can lose half the digits
                 // once the squared amplification exceeds 1 / sqrt(epsilon).
                 for (j, &col) in cols.iter().enumerate() {
@@ -462,6 +466,17 @@ impl Model {
             logdet: logdet + ld,
         };
         if !candidates.is_empty() {
+            if q == 1 {
+                // Avoid subtracting nearly equal terms when the random column dominates.
+                lr.ihk = inv;
+                lr.zvz = product(&k_mat, &lr.ihk);
+                // Only one block can account for more than half the precision.
+                candidates.retain(|&(_, i, _, _)| {
+                    let part = &lr.parts[i];
+                    let k = cross(&part.z, &part.e)[0][0];
+                    lr.h[0][0] * k > 0.5
+                });
+            }
             candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
             // Keep the joint conditional matrix within the existing dense block budget.
             let mut selected = HashSet::new();
@@ -469,16 +484,29 @@ impl Model {
             for (_, i, col, ld) in candidates {
                 let part = &lr.parts[i];
                 if g[col][col] > 0.0
-                    && places.len() + part.at.len() <= LARGEST_GROUP
+                    && (q == 1 || places.len() + part.at.len() <= LARGEST_GROUP)
                     && selected.insert(part.at[0])
                 {
                     places.extend_from_slice(&part.at);
                     logdet -= ld;
+                    if q == 1 {
+                        break;
+                    }
                 }
             }
             if !places.is_empty() {
-                let base = self.base_matrix(th, cases, &places, What::Value, &lr.low);
-                lr.condition(&selected, &g, base, logdet, places, &rows);
+                lr.condition(&selected, &g, logdet, places, &rows, |at, low, z, local| {
+                    if at.len() > LARGEST_GROUP {
+                        let members: Vec<_> = at.iter().map(|&a| cases[a]).collect();
+                        let long = Long::new(self, th, &members)?.link(z, local[0][0])?;
+                        let ld = long.logdet;
+                        return Some((Solver::Long(Box::new(long)), ld));
+                    }
+                    let mut s = self.base_matrix(th, cases, at, What::Value, low);
+                    super::add_to(&mut s, &product(&product(z, local), &transpose(z)));
+                    let (inv, ld) = cholesky_inverse(&s)?;
+                    Some((Solver::Dense(inv), ld))
+                });
             }
         }
         if long_spatial {
@@ -586,10 +614,10 @@ impl LowRank {
         &mut self,
         selected: &HashSet<usize>,
         g: &Matrix,
-        mut s: Matrix,
         logdet: f64,
         at: Vec<usize>,
         rows: &[Vec<(usize, f64)>],
+        factor: impl FnOnce(&[usize], &[bool], &Matrix, &Matrix) -> Option<(Solver, f64)>,
     ) {
         let q = self.q;
         let mut k = vec![vec![0.0; q]; q];
@@ -608,12 +636,10 @@ impl LowRank {
         let ct = selected_rows(&c);
         let jt = selected_rows(&j);
         let local = selected_rows(&transpose(&ct));
-        super::add_to(&mut s, &product(&product(&z, &local), &transpose(&z)));
-        let Some((inv, sl)) = cholesky_inverse(&s) else {
+        let Some((inv, sl)) = factor(&at, &self.low, &z, &local) else {
             return;
         };
-        let e = product(&inv, &z);
-        let l = cross(&z, &e);
+        let e = columns(&z, |v| inv.solve(v));
         // H has blocks C - C L C, C, C and zero. Only the columns
         // present in the selected rows are needed for the off-diagonal blocks.
         let subtract = |mut a: Matrix, b: Matrix| {
@@ -624,9 +650,15 @@ impl LowRank {
             }
             a
         };
-        let lc = product(&l, &ct);
-        let lj = product(&l, &jt);
-        self.h = subtract(c, cross(&ct, &lc));
+        if q > 1 {
+            let l = cross(&z, &e);
+            let lc = product(&l, &ct);
+            let lj = product(&l, &jt);
+            self.h = subtract(c, cross(&ct, &lc));
+            self.zvz = product(&k, &j);
+            super::add_to(&mut self.zvz, &cross(&jt, &lj));
+            self.ihk = subtract(j, cross(&lc, &jt));
+        }
         for (row, extra) in self.h.iter_mut().zip(transpose(&ct)) {
             row.extend(extra);
         }
@@ -635,14 +667,11 @@ impl LowRank {
             row.resize(self.q, 0.0);
             row
         }));
-        self.zvz = product(&k, &j);
-        super::add_to(&mut self.zvz, &cross(&jt, &lj));
-        self.ihk = subtract(j, cross(&lc, &jt));
         self.ihk.extend(jt);
         self.parts.retain(|part| !selected.contains(&part.at[0]));
         self.parts.push(Part {
             at,
-            inv: Solver::Dense(inv),
+            inv,
             cols: (q..self.q).collect(),
             z_cols: Some(cols),
             z,
@@ -1004,6 +1033,27 @@ mod tests {
     }
 
     #[test]
+    fn long_arma_trace_with_a_shared_intercept() {
+        let n = 2001;
+        let mut m = pair(CovType::Arma11, n, 2, true);
+        m.g.fill(1.0);
+        let cases = &m.groups[0][..n];
+        let gamma = -0.0005 * (1.0 - 1e-12);
+        for v in [1.0, 1e-120, 1e120] {
+            let th = [v, 1.0_f64.next_down(), gamma, 1.0, 0.0, 0.0, -gamma * v];
+            let lr = m.low_rank(&th, cases).unwrap();
+            let d = m.derivative(&lr, &th, cases, What::D1(2));
+            // At rho = 1 the intercept cancels every off-diagonal entry.
+            let expected = (n * (n - 1)) as f64 / (1.0 - gamma).powi(2);
+            let got = lr.trace2(&d, &d);
+            assert!(
+                (got - expected).abs() < 1e-10 * expected,
+                "{got} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
     fn short_arma_trace_near_a_residual_boundary() {
         let n = 2001;
         let mut m = pair(CovType::Arma11, n, 3, true);
@@ -1025,10 +1075,85 @@ mod tests {
     }
 
     #[test]
-    fn weighted_arma_boundary_with_two_shared_random_columns() {
-        let close = |x: f64, y: f64| assert!((x - y).abs() <= 2e-8 * (1.0 + y.abs()), "{x} vs {y}");
+    fn linked_arma_with_gaps_matches_dense_derivatives() {
+        let mut m = pair(CovType::Arma11, 12, 3, true);
+        let cases = &[7, 0, 3, 1, 5, 11, 8];
+        let z: Matrix = cases.iter().map(|&i| vec![m.y[i]]).collect();
+        for (&i, row) in cases.iter().zip(&z) {
+            m.nz[0][i][0].1 = row[0];
+        }
+        let th = [1.7, -0.45, 0.3, 1.0, 0.0, 0.0, 0.65];
+        let long = Long::new(&m, &th, cases).unwrap().link(&z, th[6]).unwrap();
+        let (inv, ld) = cholesky_inverse(&m.matrix(cases, &th, What::Value)).unwrap();
+        let close = |x: f64, y: f64| assert!((x - y).abs() < 1e-10, "{x} vs {y}");
+        close(long.logdet, ld);
+        let rhs: Vec<_> = cases.iter().map(|&i| m.x[i][1]).collect();
+        for (x, y) in long.solve(&rhs).into_iter().zip(mat_vec(&inv, &rhs)) {
+            close(x, y);
+        }
+        let weighted = |s| product(&inv, &m.matrix(cases, &th, What::D1(s)));
+        for s in 0..3 {
+            for t in s..3 {
+                let d = What::D2(s, t);
+                close(long.trace(d), trace_product(&inv, &m.matrix(cases, &th, d)));
+                close(
+                    long.trace2(What::D1(s), What::D1(t)),
+                    trace_product(&weighted(s), &weighted(t)),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn weighted_long_arma_with_a_shared_slope() {
         let n = 2001;
-        let depth = Depth::Hessian { expected: false };
+        for sign in [-1.0, 1.0] {
+            let mut m = pair(CovType::Arma11, n, 4, true);
+            m.blocks[0] = Block::new(CovType::Arma11, 4 * n, vec![], 0, 4 * n);
+            let levels = &mut m.repeated.as_mut().unwrap().1;
+            // Keep the triple out of order. At rho zero the other waves are
+            // independent through the second derivative.
+            levels[..3].copy_from_slice(&[2, 0, 1]);
+            m.nz[0][2][0].1 = -sign * 1.5;
+            for (i, level) in levels[..n].iter_mut().enumerate().skip(3) {
+                *level = 4 * i;
+                m.nz[0][i].clear();
+                m.x[i].fill(0.0);
+                m.y[i] = 0.0;
+                m.g[i] = 1.0;
+            }
+            let gamma = sign * (std::f64::consts::FRAC_1_SQRT_2 - 1e-10);
+            let th = [1.0, 0.0, gamma, 1.4, -0.5, 0.2, 0.7];
+            let subset = [0, 1, 2, n, n + 1, n + 2, n + 3];
+            check_arma_subset(m, &th, &subset);
+        }
+    }
+
+    #[test]
+    fn strongest_shared_slope_across_many_short_arma_series() {
+        let n = 2001;
+        let mut m = pair(CovType::Arma11, n, 3, true);
+        m.g.fill(1.0);
+        let (ids, levels) = m.repeated.as_mut().unwrap();
+        for i in 0..n + 3 {
+            ids[i] = i / 3;
+            levels[i] = i % 3;
+            if i < n {
+                m.nz[0][i][0].1 = 1e-15;
+            }
+        }
+        let th = [1.0, -0.35, -0.8 + 1e-11, 1.0, -0.35, -0.8 + 1e-9, 0.5];
+        let cases = &m.groups[0];
+        let lr = m.low_rank(&th, cases).unwrap();
+        let d = m.derivative(&lr, &th, cases, What::D1(4));
+        // The small loadings together change the slope precision by less than 1e-14.
+        let got = lr.trace2(&d, &d);
+        assert!((got - 1.3717421077960676).abs() < 1e-10, "{got}");
+    }
+
+    #[test]
+    fn weighted_arma_boundary_with_two_shared_random_columns() {
+        let n = 2001;
         for (sign, short, subjects) in [(-1.0, 3, 1), (1.0, 33, 1), (-1.0, 33, 2)] {
             let mut m = pair(CovType::Arma11, n, short * subjects, true);
             m.blocks = vec![
@@ -1065,32 +1190,38 @@ mod tests {
             }
             let gamma = sign * (std::f64::consts::FRAC_1_SQRT_2 - 1e-10);
             let th = [1.0, 0.0, gamma, 0.7, 0.15, 0.45];
-            let fit = m.evaluate(&th, depth).unwrap();
-            let Inverse::LowRank(lr) = &fit.vi[0] else {
-                panic!("expected a structured fit")
-            };
-            let (inv, ld) = cholesky_inverse(&m.matrix(&subset, &th, What::Value)).unwrap();
-            close(lr.logdet, ld);
-            let solved = lr.solve(&m.y);
-            let rhs: Vec<_> = subset.iter().map(|&i| m.y[i]).collect();
-            for (&i, expected) in subset.iter().zip(mat_vec(&inv, &rhs)) {
-                close(solved[i], expected);
-            }
+            check_arma_subset(m, &th, &subset);
+        }
+    }
 
-            // Each omitted row contributes just log(variance) and a constant.
-            m.groups[0].clone_from(&subset);
-            m.cases = subset.len() as f64;
-            let dense = m.evaluate(&th, depth).unwrap();
-            let extra = (m.y.len() - subset.len()) as f64;
-            close(fit.f - extra * std::f64::consts::TAU.ln(), dense.f);
-            for s in 0..th.len() {
-                let d = if s == 0 { extra } else { 0.0 };
-                close(fit.grad[s] - d, dense.grad[s]);
-                for t in s..th.len() {
-                    let dd = if t == 0 { d } else { 0.0 };
-                    close(fit.hess[s][t] + dd, dense.hess[s][t]);
-                    close(fit.hess_expected[s][t] - dd, dense.hess_expected[s][t]);
-                }
+    fn check_arma_subset(mut m: Model, th: &[f64], subset: &[usize]) {
+        let close = |x: f64, y: f64| assert!((x - y).abs() <= 2e-8 * (1.0 + y.abs()), "{x} vs {y}");
+        let depth = Depth::Hessian { expected: false };
+        let fit = m.evaluate(th, depth).unwrap();
+        let Inverse::LowRank(lr) = &fit.vi[0] else {
+            panic!("expected a structured fit")
+        };
+        let (inv, ld) = cholesky_inverse(&m.matrix(subset, th, What::Value)).unwrap();
+        close(lr.logdet, ld);
+        let solved = lr.solve(&m.y);
+        let rhs: Vec<_> = subset.iter().map(|&i| m.y[i]).collect();
+        for (&i, expected) in subset.iter().zip(mat_vec(&inv, &rhs)) {
+            close(solved[i], expected);
+        }
+
+        // Each omitted row contributes just log(variance) and a constant.
+        m.groups[0] = subset.to_vec();
+        m.cases = subset.len() as f64;
+        let dense = m.evaluate(th, depth).unwrap();
+        let extra = (m.y.len() - subset.len()) as f64;
+        close(fit.f - extra * std::f64::consts::TAU.ln(), dense.f);
+        for s in 0..th.len() {
+            let d = if s == 0 { extra } else { 0.0 };
+            close(fit.grad[s] - d, dense.grad[s]);
+            for t in s..th.len() {
+                let dd = if t == 0 { d } else { 0.0 };
+                close(fit.hess[s][t] + dd, dense.hess[s][t]);
+                close(fit.hess_expected[s][t] - dd, dense.hess_expected[s][t]);
             }
         }
     }
