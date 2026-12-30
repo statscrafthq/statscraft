@@ -4276,6 +4276,47 @@ BEGIN DATA
 }
 
 #[test]
+fn arma11_step_halving_does_not_establish_a_maximum() {
+    let data = "DATA LIST FREE /s t y.
+BEGIN DATA
+1 1 0
+1 2 1
+1 3 1
+1 4 0
+1 5 0
+1 6 0
+1 7 0
+END DATA.
+VARIABLE LEVEL y (SCALE).";
+    for (syntax, criterion, halvings) in [
+        (
+            "MIXED y /REPEATED=t | SUBJECT(s) COVTYPE(ARMA11) /CRITERIA=MXSTEP(2).",
+            "-2 Restricted Log Likelihood",
+            2,
+        ),
+        (
+            "GENLINMIXED /DATA_STRUCTURE SUBJECTS=s REPEATED_MEASURES=t COVARIANCE_TYPE=ARMA11
+          /FIELDS TARGET=y /FIXED USE_INTERCEPT=TRUE.",
+            "-2 Restricted Log Pseudo Likelihood",
+            10,
+        ),
+    ] {
+        let (engine, tables) = run(&format!("{data}\n{syntax}"));
+        // Contrasts against wave 7 give 4.848078 at variance 0.2, rho -0.5 and gamma 0.3347412459.
+        let loss = cell(&tables, "Information Criteria", criterion, "Value").unwrap();
+        assert!(loss.is_finite() && loss > 4.848078, "{syntax}: {loss}");
+        let limit = format!("step halving limit ({halvings})");
+        assert!(
+            engine.warnings().iter().any(|w| w.contains(&limit)
+                && w.contains("The estimates may not be final")
+                && !w.contains("maximum")),
+            "{:?}",
+            engine.warnings()
+        );
+    }
+}
+
+#[test]
 #[rustfmt::skip]
 fn arma11_with_one_long_and_five_short_series() {
     let data = LONG_SERIES.replace("15 + 2385", "64 + 2336");

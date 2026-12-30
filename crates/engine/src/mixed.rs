@@ -3319,7 +3319,8 @@ fn fit_model(
         }
         let Some((next, f_next)) = accepted else {
             warnings.push(format!(
-                "MIXED stopped at iteration {iteration}: no step of up to MXSTEP halvings improved the likelihood. A covariance parameter at its bound (a variance at 0, a correlation of -1 or 1) can cause this, and then the estimates are the maximum on that bound; otherwise they may not be final."
+                "MIXED stopped at iteration {iteration}: the step halving limit ({}) was reached without finding an acceptable step. The estimates may not be final.",
+                command.mxstep
             ));
             break;
         };
