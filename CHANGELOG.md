@@ -4,7 +4,7 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
-## Unreleased
+## 0.76.5 (2026-12-30)
 
 MIXED and GENLINMIXED now check both positive and negative starting correlations for ARMA11 repeated measures. This helps models with negative correlations converge and report standard errors.
 
