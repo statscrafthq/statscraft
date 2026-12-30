@@ -1645,21 +1645,26 @@ impl Model {
         let mut qv2q = vec![vec![0.0; k]; k];
         let mut uv2u = vec![vec![vec![vec![0.0; p]; p]; k]; k];
         let mut active: Vec<_> = (0..k).collect();
-        let mut present = vec![false; self.residuals];
+        let mut present = vec![true; self.blocks.len()];
         for (gi, cases) in self.groups.iter().enumerate() {
             let vi = &vis[gi];
             let u = &us[gi];
             let r = self.fit_residual(vi, cases, &out.beta, false);
             let q = vi.solve(&r);
             // A random effect can link several residual groups. Fixed effects still couple the final Hessian.
-            if self.residuals > 1 {
-                present.fill(false);
-                for &case in cases {
-                    present[self.residual_group[case]] = true;
+            if self.residuals > 1 || self.nz.len() > 1 {
+                if self.residuals > 1 {
+                    present[..self.residuals].fill(false);
+                    for &case in cases {
+                        present[self.residual_group[case]] = true;
+                    }
+                }
+                for (used, nz) in present[self.residuals..].iter_mut().zip(&self.nz) {
+                    *used = cases.iter().any(|&case| !nz[case].is_empty());
                 }
                 active.clear();
-                for (i, block) in self.blocks.iter().enumerate() {
-                    if i >= self.residuals || present[i] {
+                for (block, &used) in self.blocks.iter().zip(&present) {
+                    if used {
                         active.extend(block.start..block.start + block.count);
                     }
                 }

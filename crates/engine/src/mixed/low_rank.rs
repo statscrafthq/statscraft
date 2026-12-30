@@ -837,6 +837,25 @@ mod tests {
     }
 
     #[test]
+    fn grouped_random_slopes_start_at_zero() {
+        let mut m = pair(CovType::Arma11, 6, 8, false);
+        m.parameter_units.resize(8, 1.0);
+        m.subject = vec![vec![0; 14]; 2];
+        m.random_category = vec![None; 2];
+        m.nz = vec![vec![vec![]; 14]; 2];
+        for (k, cases) in m.groups.iter().enumerate() {
+            m.blocks.push(Block::new(CovType::Id, 1, vec![], 6 + k, 1));
+            for (j, &case) in cases.iter().enumerate().skip(1) {
+                m.nz[k][case].push((0, j as f64));
+            }
+        }
+        let th = [1.0, 0.5, 0.2, 1.2, -0.6, -0.25, 0.7, 0.4];
+        let fit = m.evaluate(&th, Depth::Hessian { expected: false }).unwrap();
+        assert!(fit.grad[6..].iter().all(|g| g.abs() > 1e-6));
+        check_grouped_derivatives(m, &th);
+    }
+
+    #[test]
     fn random_intercept_links_first_and_third_residual_blocks() {
         let mut m = pair(CovType::Arma11, 6, 12, true);
         m.blocks
