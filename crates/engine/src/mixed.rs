@@ -1644,23 +1644,26 @@ impl Model {
         let mut tr2 = vec![vec![0.0; k]; k];
         let mut qv2q = vec![vec![0.0; k]; k];
         let mut uv2u = vec![vec![vec![vec![0.0; p]; p]; k]; k];
+        let mut active: Vec<_> = (0..k).collect();
+        let mut present = vec![false; self.residuals];
         for (gi, cases) in self.groups.iter().enumerate() {
             let vi = &vis[gi];
             let u = &us[gi];
             let r = self.fit_residual(vi, cases, &out.beta, false);
             let q = vi.solve(&r);
-            // Only the local sums are sparse. Shared fixed effects still couple the final Hessian.
-            let active = if self.residuals > 1
-                && self.nz.is_empty()
-                && cases
-                    .iter()
-                    .all(|&i| self.residual_group[i] == self.residual_group[cases[0]])
-            {
-                let block = self.residual_block(cases[0]);
-                block.start..block.start + block.count
-            } else {
-                0..k
-            };
+            // A random effect can link several residual groups. Fixed effects still couple the final Hessian.
+            if self.residuals > 1 {
+                present.fill(false);
+                for &case in cases {
+                    present[self.residual_group[case]] = true;
+                }
+                active.clear();
+                for (i, block) in self.blocks.iter().enumerate() {
+                    if i >= self.residuals || present[i] {
+                        active.extend(block.start..block.start + block.count);
+                    }
+                }
+            }
             // V^-1 V_s of a dense group; V_s itself in the Woodbury form
             let mut ws = Vec::new();
             let mut lows = Vec::new();
@@ -1668,7 +1671,7 @@ impl Model {
             let mut es = Vec::new();
             let mut avs = Vec::new();
             let mut vias = Vec::new();
-            for s in active.clone() {
+            for &s in &active {
                 let (trace, a_s, d_s) = match vi {
                     Inverse::Dense(vi) => {
                         let dv = self.matrix(cases, th, What::D1(s));
@@ -1707,8 +1710,8 @@ impl Model {
             if !hessian {
                 continue;
             }
-            for (i, s) in active.clone().enumerate() {
-                for (j, t) in active.clone().enumerate().skip(i) {
+            for (i, &s) in active.iter().enumerate() {
+                for (j, &t) in active.iter().enumerate().skip(i) {
                     let pair = match vi {
                         Inverse::Dense(_) => trace_product(&ws[i], &ws[j]),
                         Inverse::LowRank(lr) => lr.trace2(&lows[i], &lows[j]),

@@ -803,17 +803,18 @@ mod tests {
         }
     }
 
-    #[test]
-    fn grouped_derivatives_match_one_block_diagonal_fit() {
-        let th = [1.0, 0.5, 0.2, 1.2, -0.6, -0.25];
+    fn check_grouped_derivatives(mut m: Model, th: &[f64]) {
         let depth = Depth::Hessian { expected: false };
+        let groups = m.groups.clone();
+        let group_of = m.group_of.clone();
         for ml in [false, true] {
-            let mut m = pair(CovType::Arma11, 6, 8, false);
             m.ml = ml;
-            let separate = m.evaluate(&th, depth).unwrap();
+            m.groups.clone_from(&groups);
+            m.group_of.clone_from(&group_of);
+            let separate = m.evaluate(th, depth).unwrap();
             m.groups = vec![(0..m.y.len()).collect()];
             m.group_of.fill(0);
-            let joint = m.evaluate(&th, depth).unwrap();
+            let joint = m.evaluate(th, depth).unwrap();
             assert!(joint.hess[0][3].abs() > 1e-6);
             for s in 0..th.len() {
                 assert!((separate.grad[s] - joint.grad[s]).abs() < 1e-10);
@@ -825,6 +826,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn grouped_derivatives_match_one_block_diagonal_fit() {
+        check_grouped_derivatives(
+            pair(CovType::Arma11, 6, 8, false),
+            &[1.0, 0.5, 0.2, 1.2, -0.6, -0.25],
+        );
+    }
+
+    #[test]
+    fn random_intercept_links_first_and_third_residual_blocks() {
+        let mut m = pair(CovType::Arma11, 6, 12, true);
+        m.blocks
+            .insert(2, Block::new(CovType::Arma11, 24, vec![], 6, 12));
+        m.blocks[3].start = 9;
+        m.residuals = 3;
+        m.parameter_units.resize(10, 1.0);
+        m.residual_group[6..12].fill(2);
+        m.repeated.as_mut().unwrap().0[6..12].fill(2);
+        m.subject[0][12..].fill(1);
+        m.groups = vec![(0..12).collect(), (12..18).collect()];
+        m.group_of[12..].fill(1);
+        check_grouped_derivatives(m, &[1.0, 0.5, 0.2, 1.2, -0.6, -0.25, 1.5, 0.3, 0.1, 0.7]);
     }
 
     #[test]
