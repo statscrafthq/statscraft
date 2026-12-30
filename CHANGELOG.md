@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.7 (2026-12-30)
+
+GENLINMIXED now fits grouped repeated measures faster when random effects link only some of the groups.
+
 ## 0.76.6 (2026-12-30)
 
 GENLINMIXED fits repeated measures faster when groups have separate covariance parameters and the model has no random effects.
