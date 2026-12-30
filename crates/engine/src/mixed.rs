@@ -1649,6 +1649,18 @@ impl Model {
             let u = &us[gi];
             let r = self.fit_residual(vi, cases, &out.beta, false);
             let q = vi.solve(&r);
+            // Only the local sums are sparse. Shared fixed effects still couple the final Hessian.
+            let active = if self.residuals > 1
+                && self.nz.is_empty()
+                && cases
+                    .iter()
+                    .all(|&i| self.residual_group[i] == self.residual_group[cases[0]])
+            {
+                let block = self.residual_block(cases[0]);
+                block.start..block.start + block.count
+            } else {
+                0..k
+            };
             // V^-1 V_s of a dense group; V_s itself in the Woodbury form
             let mut ws = Vec::new();
             let mut lows = Vec::new();
@@ -1656,7 +1668,7 @@ impl Model {
             let mut es = Vec::new();
             let mut avs = Vec::new();
             let mut vias = Vec::new();
-            for s in 0..k {
+            for s in active.clone() {
                 let (trace, a_s, d_s) = match vi {
                     Inverse::Dense(vi) => {
                         let dv = self.matrix(cases, th, What::D1(s));
@@ -1695,15 +1707,15 @@ impl Model {
             if !hessian {
                 continue;
             }
-            for s in 0..k {
-                for t in s..k {
+            for (i, s) in active.clone().enumerate() {
+                for (j, t) in active.clone().enumerate().skip(i) {
                     let pair = match vi {
-                        Inverse::Dense(_) => trace_product(&ws[s], &ws[t]),
-                        Inverse::LowRank(lr) => lr.trace2(&lows[s], &lows[t]),
+                        Inverse::Dense(_) => trace_product(&ws[i], &ws[j]),
+                        Inverse::LowRank(lr) => lr.trace2(&lows[i], &lows[j]),
                     };
                     t1[s][t] += pair + self.contrasts(th, cases, What::D1(s), Some(What::D1(t)));
-                    add_to(&mut t2[s][t], &cross(&ds[s], &es[t]));
-                    avia[s][t] += dot(&avs[s], &vias[t]);
+                    add_to(&mut t2[s][t], &cross(&ds[i], &es[j]));
+                    avia[s][t] += dot(&avs[i], &vias[j]);
                     // the expected Hessian has no second derivatives of V
                     if depth == (Depth::Hessian { expected: false })
                         && self.blocks[self.block_of(s)].touches(What::D2(s, t))

@@ -804,6 +804,30 @@ mod tests {
     }
 
     #[test]
+    fn grouped_derivatives_match_one_block_diagonal_fit() {
+        let th = [1.0, 0.5, 0.2, 1.2, -0.6, -0.25];
+        let depth = Depth::Hessian { expected: false };
+        for ml in [false, true] {
+            let mut m = pair(CovType::Arma11, 6, 8, false);
+            m.ml = ml;
+            let separate = m.evaluate(&th, depth).unwrap();
+            m.groups = vec![(0..m.y.len()).collect()];
+            m.group_of.fill(0);
+            let joint = m.evaluate(&th, depth).unwrap();
+            assert!(joint.hess[0][3].abs() > 1e-6);
+            for s in 0..th.len() {
+                assert!((separate.grad[s] - joint.grad[s]).abs() < 1e-10);
+                for t in s..th.len() {
+                    assert!((separate.hess[s][t] - joint.hess[s][t]).abs() < 1e-10);
+                    assert!(
+                        (separate.hess_expected[s][t] - joint.hess_expected[s][t]).abs() < 1e-10
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn zero_derivative_product_preserves_nonfinite_entries() {
         let b = vec![vec![0.0, -0.0]; 3];
         let mut a = vec![vec![1.0, -2.0, f64::MAX]];
