@@ -13,14 +13,12 @@
 //!   tr(V^-1 V_s V^-1 V_t) = sum of tr(D^-1 B_s D^-1 B_t) - 2 tr(H Q_st) + tr(H P_s H P_t)
 //!   + tr(G_t N_s) + tr(G_s N_t) + tr(M G_s M G_t).
 //!
-//! Nothing of the size of the set squared is formed: memory is O(n + q^2) and one evaluation
-//! costs the blocks of B (cubic in their size) plus O(q^3) per parameter. A block of B larger
-//! than `LARGEST_GROUP` cases is a REPEATED subject alone (every RANDOM is then low rank); its
-//! residual structure is taken without forming it (`long`).
+//! Large REPEATED blocks use their residual structure directly, including when several
+//! subjects are conditioned together. Joint predictions use O(n q + q^2) storage.
 
 use std::collections::{HashMap, HashSet};
 
-use super::long::Long;
+use super::long::{Linked, Long};
 use super::{
     LARGEST_GROUP, Model, What, cholesky_inverse, cross, find, mat_vec, product, trace_product,
 };
@@ -43,6 +41,7 @@ struct Part {
 enum Solver {
     Dense(Matrix),
     Long(Box<Long>),
+    Linked(Box<Linked>),
 }
 
 impl Solver {
@@ -50,6 +49,15 @@ impl Solver {
         match self {
             Solver::Dense(inv) => mat_vec(inv, v),
             Solver::Long(long) => long.solve(v),
+            Solver::Linked(linked) => linked.solve(v),
+        }
+    }
+
+    fn times(&self, what: What, v: &[f64]) -> Vec<f64> {
+        match self {
+            Solver::Long(long) => long.times(what, v),
+            Solver::Linked(linked) => linked.times(what, v),
+            Solver::Dense(_) => unreachable!("a formed block has its derivative"),
         }
     }
 }
@@ -382,6 +390,7 @@ impl Model {
             let (cols, mut z) = design(&places, &rows);
             let e = match &inv {
                 Solver::Dense(inv) => product(inv, &z),
+                Solver::Linked(_) => unreachable!("conditioning follows residual solves"),
                 Solver::Long(long) => {
                     if long.spatial() {
                         long_spatial = true;
@@ -391,11 +400,7 @@ impl Model {
                 }
             };
             let block = self.residual_block(cases[places[0]]);
-            if residual_only
-                && (!required || q == 1)
-                && !cols.is_empty()
-                && block.covtype == CovType::Arma11
-            {
+            if residual_only && !cols.is_empty() && block.covtype == CovType::Arma11 {
                 // In correlation units the second trace can lose half the digits
                 // once the squared amplification exceeds 1 / sqrt(epsilon).
                 for (j, &col) in cols.iter().enumerate() {
@@ -478,15 +483,13 @@ impl Model {
                 });
             }
             candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
-            // Keep the joint conditional matrix within the existing dense block budget.
+            let mut ranges = Vec::new();
             let mut selected = HashSet::new();
             let mut places = Vec::new();
             for (_, i, col, ld) in candidates {
                 let part = &lr.parts[i];
-                if g[col][col] > 0.0
-                    && (q == 1 || places.len() + part.at.len() <= LARGEST_GROUP)
-                    && selected.insert(part.at[0])
-                {
+                if g[col][col] > 0.0 && selected.insert(part.at[0]) {
+                    ranges.push(places.len()..places.len() + part.at.len());
                     places.extend_from_slice(&part.at);
                     logdet -= ld;
                     if q == 1 {
@@ -497,10 +500,14 @@ impl Model {
             if !places.is_empty() {
                 lr.condition(&selected, &g, logdet, places, &rows, |at, low, z, local| {
                     if at.len() > LARGEST_GROUP {
-                        let members: Vec<_> = at.iter().map(|&a| cases[a]).collect();
-                        let long = Long::new(self, th, &members)?.link(z, local[0][0])?;
-                        let ld = long.logdet;
-                        return Some((Solver::Long(Box::new(long)), ld));
+                        let mut blocks = Vec::with_capacity(ranges.len());
+                        for range in ranges {
+                            let members: Vec<_> =
+                                at[range.clone()].iter().map(|&a| cases[a]).collect();
+                            blocks.push((range, Long::new(self, th, &members)?));
+                        }
+                        let (linked, ld) = Linked::new(blocks, z, local)?;
+                        return Some((Solver::Linked(Box::new(linked)), ld));
                     }
                     let mut s = self.base_matrix(th, cases, at, What::Value, low);
                     super::add_to(&mut s, &product(&product(z, local), &transpose(z)));
@@ -548,15 +555,14 @@ impl Model {
                 .iter()
                 .map(|part| match &part.inv {
                     Solver::Dense(_) => Some(self.base_matrix(th, cases, &part.at, what, &lr.low)),
-                    Solver::Long(_) => None,
+                    Solver::Long(_) | Solver::Linked(_) => None,
                 })
                 .collect();
             let mut p = vec![vec![0.0; lr.q]; lr.q];
             for (part, b) in lr.parts.iter().zip(&bs) {
                 let be = match (b, &part.inv) {
                     (Some(b), _) => product(b, &part.e),
-                    (None, Solver::Long(long)) => columns(&part.e, |c| long.times(what, c)),
-                    (None, Solver::Dense(_)) => unreachable!("a formed block has its derivative"),
+                    (None, solver) => columns(&part.e, |c| solver.times(what, c)),
                 };
                 scatter(&mut p, &part.cols, &cross(&part.e, &be));
             }
@@ -682,13 +688,20 @@ impl LowRank {
 
     pub(super) fn residual_parts(&self) -> Option<impl Iterator<Item = (&[usize], Option<&Long>)>> {
         self.low.iter().all(|&removed| removed).then(|| {
-            self.parts.iter().map(|part| {
-                let block = match &part.inv {
-                    Solver::Long(long) => Some(long.as_ref()),
-                    Solver::Dense(_) => None,
-                };
-                (part.at.as_slice(), block)
-            })
+            let mut parts = Vec::new();
+            for part in &self.parts {
+                let at = part.at.as_slice();
+                match &part.inv {
+                    Solver::Long(long) => parts.push((at, Some(long.as_ref()))),
+                    Solver::Dense(_) => parts.push((at, None)),
+                    Solver::Linked(linked) => {
+                        for (range, long) in &linked.blocks {
+                            parts.push((&at[range.clone()], Some(long)));
+                        }
+                    }
+                }
+            }
+            parts.into_iter()
         })
     }
 
@@ -793,8 +806,7 @@ impl LowRank {
                 let vb: Vec<f64> = part.at.iter().map(|&a| v[a]).collect();
                 let bv = match (b, &part.inv) {
                     (Some(b), _) => mat_vec(b, &vb),
-                    (None, Solver::Long(long)) => long.times(d.what, &vb),
-                    (None, Solver::Dense(_)) => unreachable!("a formed block has its derivative"),
+                    (None, solver) => solver.times(d.what, &vb),
                 };
                 for (&a, x) in part.at.iter().zip(bv) {
                     out[a] += x;
@@ -846,6 +858,7 @@ impl LowRank {
                 .map(|(part, b)| match (&part.inv, b) {
                     (Solver::Dense(inv), Some(b)) => trace_product(inv, b),
                     (Solver::Long(long), _) => long.trace(d.what),
+                    (Solver::Linked(linked), _) => linked.trace(d.what),
                     (Solver::Dense(_), None) => unreachable!("a formed block has its derivative"),
                 })
                 .sum::<f64>();
@@ -872,11 +885,15 @@ impl LowRank {
                         sum += trace_product(&w1, w2);
                         cross(&part.e, &product(b1, &product(w2, &part.e)))
                     }
-                    (Solver::Long(long), ..) => {
-                        sum += long.trace2(s.what, t.what);
-                        let bt_e = columns(&part.e, |c| long.times(t.what, c));
-                        let w = columns(&bt_e, |c| long.solve(c));
-                        cross(&part.e, &columns(&w, |c| long.times(s.what, c)))
+                    (solver, None, None) => {
+                        sum += match solver {
+                            Solver::Long(long) => long.trace2(s.what, t.what),
+                            Solver::Linked(linked) => linked.trace2(s.what, t.what),
+                            Solver::Dense(_) => unreachable!("a formed block has its derivative"),
+                        };
+                        let bt_e = columns(&part.e, |c| solver.times(t.what, c));
+                        let w = columns(&bt_e, |c| solver.solve(c));
+                        cross(&part.e, &columns(&w, |c| solver.times(s.what, c)))
                     }
                     _ => unreachable!("a formed block has its derivative"),
                 };
@@ -1054,6 +1071,33 @@ mod tests {
     }
 
     #[test]
+    fn long_arma_trace_with_two_shared_columns() {
+        let n = 2001;
+        let mut m = pair(CovType::Arma11, n, 2, true);
+        m.g.fill(1.0);
+        m.blocks[2] = Block::new(CovType::Id, 2, vec![], 6, 2);
+        for (i, row) in m.nz[0][..n - 1].iter_mut().enumerate() {
+            row.push((1, if i % 2 == 0 { 1.0 } else { -1.0 }));
+        }
+        let cases = &m.groups[0][..n];
+        let gamma = -0.0005 * (1.0 - 1e-10);
+        for v in [1.0, 1e-120, 1e120] {
+            let th = [v, 1.0_f64.next_down(), gamma, 1.0, 0.0, 0.0, -gamma * v];
+            let lr = m.low_rank(&th, cases).unwrap();
+            let d = m.derivative(&lr, &th, cases, What::D1(2));
+            // At rho one, the alternating column is orthogonal to the intercept.
+            let t = 1.0 - gamma;
+            let k = (n - 1) as f64;
+            let expected = (k * k + k - 1.0) / t.powi(2) + (t - gamma * k).powi(-2);
+            let got = lr.trace2(&d, &d);
+            assert!(
+                (got - expected).abs() < 1e-10 * expected,
+                "{got} vs {expected}"
+            );
+        }
+    }
+
+    #[test]
     fn short_arma_trace_near_a_residual_boundary() {
         let n = 2001;
         let mut m = pair(CovType::Arma11, n, 3, true);
@@ -1075,25 +1119,64 @@ mod tests {
     }
 
     #[test]
+    fn large_arma_loadings_preserve_conditional_variance() {
+        let n = 2001;
+        let mut m = pair(CovType::Arma11, n, 2, true);
+        m.g.fill(1.0);
+        m.blocks[0] = Block::new(CovType::Arma11, 4 * n, vec![], 0, 4 * n);
+        m.blocks[2] = Block::new(CovType::Id, 2, vec![], 6, 2);
+        let levels = &mut m.repeated.as_mut().unwrap().1;
+        levels[..4].copy_from_slice(&[0, 1, 5, 6]);
+        for (i, row) in m.nz[0][..n].iter_mut().enumerate() {
+            if i < 4 {
+                row[0] = (i / 2, 1e8);
+            } else {
+                levels[i] = 4 * i;
+                row.clear();
+            }
+        }
+        let gamma = -1.0 + 1e-10;
+        let th = [1.0, 0.0, gamma, 1.0, 0.0, 0.0, 1.0];
+        let lr = m.low_rank(&th, &m.groups[0][..n]).unwrap();
+        // Each pair has one contrast and one mean with the shared variance.
+        let expected = 2.0 * ((1.0 - gamma) * (1.0 + gamma + 2e16)).ln();
+        assert!(
+            (lr.logdet - expected).abs() < 1e-10,
+            "{} vs {expected}",
+            lr.logdet
+        );
+    }
+
+    #[test]
     fn linked_arma_with_gaps_matches_dense_derivatives() {
         let mut m = pair(CovType::Arma11, 12, 3, true);
-        let cases = &[7, 0, 3, 1, 5, 11, 8];
-        let z: Matrix = cases.iter().map(|&i| vec![m.y[i]]).collect();
+        let cases = &[7, 0, 3, 1, 5, 11, 8, 13, 12, 14];
+        let z: Matrix = cases.iter().map(|&i| vec![m.y[i], 1.0]).collect();
+        m.blocks[2] = Block::new(CovType::Un, 2, vec![], 6, 2);
         for (&i, row) in cases.iter().zip(&z) {
-            m.nz[0][i][0].1 = row[0];
+            m.nz[0][i] = vec![(0, row[0]), (1, row[1])];
         }
-        let th = [1.7, -0.45, 0.3, 1.0, 0.0, 0.0, 0.65];
-        let long = Long::new(&m, &th, cases).unwrap().link(&z, th[6]).unwrap();
+        let th = [1.7, -0.45, 0.3, 0.8, 0.55, -0.25, 0.65, 0.15, 0.35];
+        let blocks = [0..7, 7..10]
+            .into_iter()
+            .map(|range| {
+                let block = Long::new(&m, &th, &cases[range.clone()]).unwrap();
+                (range, block)
+            })
+            .collect();
+        let prior = vec![vec![th[6], th[7]], vec![th[7], th[8]]];
+        let (long, logdet) = Linked::new(blocks, &z, &prior).unwrap();
         let (inv, ld) = cholesky_inverse(&m.matrix(cases, &th, What::Value)).unwrap();
         let close = |x: f64, y: f64| assert!((x - y).abs() < 1e-10, "{x} vs {y}");
-        close(long.logdet, ld);
+        close(logdet, ld);
         let rhs: Vec<_> = cases.iter().map(|&i| m.x[i][1]).collect();
         for (x, y) in long.solve(&rhs).into_iter().zip(mat_vec(&inv, &rhs)) {
             close(x, y);
         }
         let weighted = |s| product(&inv, &m.matrix(cases, &th, What::D1(s)));
-        for s in 0..3 {
-            for t in s..3 {
+        assert!(trace_product(&weighted(0), &weighted(3)).abs() > 1e-6);
+        for s in 0..6 {
+            for t in s..6 {
                 let d = What::D2(s, t);
                 close(long.trace(d), trace_product(&inv, &m.matrix(cases, &th, d)));
                 close(
@@ -1154,7 +1237,13 @@ mod tests {
     #[test]
     fn weighted_arma_boundary_with_two_shared_random_columns() {
         let n = 2001;
-        for (sign, short, subjects) in [(-1.0, 3, 1), (1.0, 33, 1), (-1.0, 33, 2)] {
+        for (sign, short, subjects) in [
+            (-1.0, 3, 1),
+            (1.0, 33, 1),
+            (-1.0, 33, 2),
+            (-1.0, 2001, 1),
+            (1.0, 1001, 2),
+        ] {
             let mut m = pair(CovType::Arma11, n, short * subjects, true);
             m.blocks = vec![
                 Block::new(CovType::Arma11, 4 * n, vec![], 0, 4 * n),

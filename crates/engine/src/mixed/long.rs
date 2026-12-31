@@ -32,6 +32,7 @@ use statscraft_syntax::CovType;
 
 mod border;
 mod linked;
+pub(super) use linked::Linked;
 mod range;
 mod sites;
 pub(super) use sites::{layout, nearest};
@@ -329,7 +330,6 @@ pub(super) struct Long {
     th: Vec<f64>,
     start: usize,
     ar: Vec<Innovation>,
-    linked: Option<linked::Linked>,
     pub(super) logdet: f64,
 }
 
@@ -383,7 +383,6 @@ impl Long {
             th,
             start: block.start,
             ar: Vec::new(),
-            linked: None,
             logdet: 0.0,
         };
         if long.spatial() && long.transitions.len() + 1 < cases.len() {
@@ -596,9 +595,6 @@ impl Long {
 
     /// log |S|.
     fn log_s(&self, th: &impl Fn(usize) -> Dual) -> Dual {
-        if let Some(linked) = &self.linked {
-            return linked.log(self, th);
-        }
         let m = (self.order.len() - self.ties().count()) as f64;
         match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_log(th),
@@ -763,9 +759,6 @@ impl Long {
         self.weighted(v, true, Kronecker::solve, |w| match self.covtype {
             CovType::Cs | CovType::Csr => self.compound_apply(w, true, self.th[0]),
             _ => {
-                if let Some(linked) = &self.linked {
-                    return linked.solve(w);
-                }
                 let variance = Scaled::new(self.th[0]);
                 let mut prediction = Product::default();
                 let mut out = Vec::with_capacity(w.len());
@@ -925,9 +918,6 @@ impl Long {
     /// tr(S^-1 S_st) for local parameters s and t.
     fn second(&self, s: usize, t: usize) -> f64 {
         let th = seeded(&self.th, Some(s), Some(t));
-        if let Some(linked) = &self.linked {
-            return linked.second(self, &th);
-        }
         match self.covtype {
             CovType::Cs => 0.0,
             CovType::Csr if s == t => 0.0,
@@ -985,7 +975,6 @@ mod tests {
             th,
             start: 0,
             ar: Vec::new(),
-            linked: None,
             logdet: 0.0,
         }
     }

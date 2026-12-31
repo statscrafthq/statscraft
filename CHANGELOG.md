@@ -4,6 +4,10 @@
 then at most five one-line bullets of the main visible changes. No option-by-option lists,
 no test or verification notes, no comparisons with other software, no internal history. -->
 
+## 0.76.10 (2026-12-31)
+
+MIXED and GENLINMIXED calculate derivatives more accurately for long ARMA11 series with shared random effects. This also covers several shorter series with more than 2000 affected observations in total.
+
 ## 0.76.9 (2026-12-30)
 
 MIXED and GENLINMIXED now calculate derivatives more accurately when random effects link ARMA11 series near a covariance boundary. If the step halving limit is reached, both commands warn that the estimates may still change.
