@@ -384,7 +384,12 @@ fn portable_normalized(bytes: &[u8]) -> Vec<u8> {
     let length = rest[..slash].iter().fold(0, |sum, &c| {
         sum * 30 + char::from(c).to_digit(30).unwrap() as usize
     });
-    [head, &rest[slash + 1 + length..]].concat()
+    // A longer version takes space from the last record's Z padding.
+    assert!(text.len().is_multiple_of(80));
+    let body = &rest[slash + 1 + length..];
+    let end = body.iter().rposition(|&b| b != b'Z').unwrap() + 1;
+    assert!((1..=80).contains(&(body.len() - end)));
+    [head, &body[..=end]].concat()
 }
 
 fn fnv(text: &[u8]) -> u64 {
@@ -474,4 +479,4 @@ fn the_portable_file_is_read_by_haven() {
 }
 
 /// The hash of the portable file as haven read it.
-const PORTABLE_HASH: u64 = 16555969707745577416;
+const PORTABLE_HASH: u64 = 174432994192764746;
